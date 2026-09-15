@@ -116,6 +116,6 @@ Quirks:
 
 ## Branches
 
-- `dev` — active development (v3.8.2)
-- `master` — stable releases (v3.8.2, fast-forwarded from origin)
+- `dev` — stale: 28 commits behind `master`, no unique commits (superseded)
+- `master` — stable releases (v3.8.3, fast-forwarded from origin)
 - `legacy` — v1.3.0 archive
