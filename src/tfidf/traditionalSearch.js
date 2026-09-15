@@ -61,7 +61,12 @@ export class TraditionalSearcher {
             limit = 15  // 最大实体数量
         } = options;
 
-        const { maxEntities, maxObservations, maxObservationsPerEntity } = this.options;
+        // 逐次调用的 options 优先于构造期默认值。
+        // 此前只读 this.options，导致 searchNode 传入的 maxObservationsPerEntity 被静默忽略，
+        // legacy 路径永远停在构造期的 5。
+        const maxRelations = options.maxRelations ?? this.options.maxRelations;
+        const maxObservationsPerEntity =
+            options.maxObservationsPerEntity ?? this.options.maxObservationsPerEntity;
 
         // Parse keywords
         const keywords = query.split(/\s+/).filter(k => k.length >= 2);
@@ -122,36 +127,15 @@ export class TraditionalSearcher {
             }
         }
 
-        // Collect relevant observations
-        const relevantObservationIds = new Set();
-        relevantEntities.forEach(entity => {
-            const obs = (entity.observationIds || []).map(id => ({ id, content: obsContentMap.get(id) }));
-            for (const o of obs) {
-                if (containsKeyword(o.content)) {
-                    relevantObservationIds.add(o.id);
-                }
-            }
-        });
-
-        const relevantObservations = Array.from(relevantObservationIds)
-            .map(id => {
-                const obs = graph.observations.find(o => o.id === id);
-                return obs ? {
-                    id: obs.id,
-                    content: obs.content,
-                    createdAt: time ? formatTimestampForApi(obs.createdAt) : null,
-                    updatedAt: time ? formatTimestampForApi(obs.updatedAt) : null
-                } : null;
-            })
-            .filter(o => o !== null);
-
+        // 注：此处原有一段 "relevantObservationIds / relevantObservations" 预扫描，
+        // 结果从未被使用，属于纯粹的死代码 + 一次多余的全图扫描，已移除。
         // Filter relations
         const cleanRelations = graph.relations
             .filter(r =>
                 relevantEntities.some(e => e.name === r.from) &&
                 relevantEntities.some(e => e.name === r.to)
             )
-            .slice(0, this.options.maxRelations)
+            .slice(0, maxRelations)
             .map(r => ({
                 from: r.from,
                 to: r.to,
@@ -162,11 +146,14 @@ export class TraditionalSearcher {
         const limitedEntities = relevantEntities.slice(0, limit);
 
         // Collect observation IDs from limited entities only, score by term matching
-        const limitedObservationIds = new Set();
+        //
+        // CRITICAL: 必须先在该实体的「全部」观察中做关键词匹配，再按分数截断。
+        // 原实现是 observationIds.slice(0, maxObservationsPerEntity) —— 按插入顺序取头部 N 条再匹配，
+        // 于是 addObservation 追加到尾部的新观察永远无法参与匹配，无论其相关性多高。
+        // 这是「legacyGrep 看不见新观察」的真正根因，与索引/数据源无关。
         const scoredEntityObs = [];
         limitedEntities.forEach((entity, entityIndex) => {
-            const entityObs = (entity.observationIds || [])
-                .slice(0, maxObservationsPerEntity); // 每个实体最多 maxObservationsPerEntity 个观察
+            const entityObs = entity.observationIds || [];
             entityObs.forEach(id => {
                 const content = obsContentMap.get(id);
                 if (content && containsKeyword(content)) {
@@ -181,6 +168,7 @@ export class TraditionalSearcher {
 
                     scoredEntityObs.push({
                         id,
+                        entityName: entity.name,
                         aggregateScore,
                         termRatio,
                         entityIndex
@@ -195,11 +183,21 @@ export class TraditionalSearcher {
             return b.termRatio - a.termRatio;
         });
 
+        // Per-entity cap: 每个实体最多 maxObservationsPerEntity 条（在已排序的候选里取该实体的前 N 条）
+        const perEntityCount = new Map();
+        const cappedEntityObs = [];
+        for (const item of scoredEntityObs) {
+            const used = perEntityCount.get(item.entityName) || 0;
+            if (used >= maxObservationsPerEntity) continue;
+            perEntityCount.set(item.entityName, used + 1);
+            cappedEntityObs.push(item);
+        }
+
         // Total observations limit = limit × maxObservationsPerEntity
         const totalObsLimit = limit * maxObservationsPerEntity;
 
         // Take top totalObsLimit observations
-        const limitedObsArray = scoredEntityObs
+        const limitedObsArray = cappedEntityObs
             .slice(0, totalObsLimit)
             .map(item => item.id);
 

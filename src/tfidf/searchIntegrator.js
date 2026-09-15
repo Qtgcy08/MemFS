@@ -111,7 +111,7 @@ export class SearchIntegrator {
             bm25Weight = 0.7,
             fuzzyWeight = 0.3,
             fuzzyThreshold = 0.1,  // Very strict
-            minScore = 0.01
+            minScore = 0.1
         } = options;
 
         const graph = await this.manager.loadGraph();
@@ -308,7 +308,9 @@ export class SearchIntegrator {
             
             allEntitiesForObs.forEach(entity => {
                 const entityScore = entityScoreMap.get(entity.name) || 0;
-                const entityObs = (entity.observationIds || []).slice(0, maxObservationsPerEntity);
+                // CRITICAL: 先在实体的「全部」观察里做匹配，再按分数截断。
+                // 原实现 slice(0, N) 取的是插入顺序的头部 N 条，新增观察排在尾部 → 结构性不可达。
+                const entityObs = entity.observationIds || [];
                 entityObs.forEach(id => {
                     const obs = graph.observations.find(o => o.id === id);
                     const content = obsContentMap.get(id);
@@ -318,12 +320,18 @@ export class SearchIntegrator {
                             content.toLowerCase().includes(term)
                         ).length;
                         const termRatio = queryTerms.length > 0 ? matchedTerms / queryTerms.length : 0;
+
+                        // DELIBERATE: 零命中的观察同样返回 —— 检索只负责召回，相关性判断交给模型。
+                        // 不要在此处按 termRatio 过滤：仅靠名称/定义命中的实体（如「米哈游运营问题」）
+                        // 的观察与查询无字面交集，一旦过滤就会丢掉全部内容上下文。
+                        // 数量由 per-entity cap + totalObsLimit 兜底，不靠相关性过滤。
                         
                         // Aggregate score = term matching ratio × entity relevance
                         const aggregateScore = termRatio * entityScore;
                         
                         scoredObservations.push({
                             id,
+                            entityName: entity.name,
                             obs,
                             aggregateScore,
                             termRatio
@@ -339,11 +347,21 @@ export class SearchIntegrator {
                 return b.termRatio - a.termRatio;
             });
 
+            // Per-entity cap: 每个实体最多 maxObservationsPerEntity 条（取已排序候选中该实体的前 N 条）
+            const perEntityCount = new Map();
+            const cappedObservations = [];
+            for (const item of scoredObservations) {
+                const used = perEntityCount.get(item.entityName) || 0;
+                if (used >= maxObservationsPerEntity) continue;
+                perEntityCount.set(item.entityName, used + 1);
+                cappedObservations.push(item);
+            }
+
             // Total observations limit = limit × maxObservationsPerEntity
             const totalObsLimit = limit * maxObservationsPerEntity;
 
             // Take top totalObsLimit observations
-            matchedObservations = scoredObservations
+            matchedObservations = cappedObservations
                 .slice(0, totalObsLimit)
                 .map(item => {
                     if (!time) return { id: item.id, content: item.obs.content };
