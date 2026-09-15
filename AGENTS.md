@@ -88,6 +88,11 @@ node test_mcp_dedup.mjs
 # Hybrid search
 MEMORY_DIR=test_cache node test_mcp_hybrid_search.mjs
 
+# legacyGrep observation visibility (standalone, self-contained fixture)
+# Guards: head-slice regression — appended observations must be matchable, and
+# the per-call maxObservationsPerEntity must be honored on the traditional path
+node test_mcp_legacy_grep.mjs
+
 # Streamable HTTP / coexistence (spawns real servers: --mode both/http/sse)
 node test_mcp_streamable_http.mjs
 

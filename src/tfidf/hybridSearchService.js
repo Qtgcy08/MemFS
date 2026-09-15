@@ -231,7 +231,8 @@ export class HybridSearchService {
 
     /**
      * Aggregate results from multiple terms
-     * CRITICAL: Full query + name match gets 5x weight
+     * CRITICAL: Full query + name match gets a multiplicative boost
+     * (10x in addEntityScore, then x2 in applyFusion -> 20x net)
      */
     aggregateResults(termResults, fullQuery) {
         // Collect all entity scores
@@ -258,7 +259,7 @@ export class HybridSearchService {
 
     /**
      * Add entity score to aggregation
-     * CRITICAL: fullQuery + name match gets 5x weight boost
+     * CRITICAL: fullQuery + name match gets 10x weight boost (net 20x after applyFusion)
      * @param {Map} entityScores - Entity scores map
      * @param {object} result - Search result
      * @param {string} term - Matched term
@@ -285,8 +286,8 @@ export class HybridSearchService {
         const entry = entityScores.get(entityName);
 
         // Calculate weight multiplier
-        // 5x boost if full query exactly matches entity name
-        // 2x boost if full query matches other fields
+        // 10x boost if full query exactly matches entity name (applyFusion adds another x2 -> 20x)
+        // 2x boost if full query matches other fields (applyFusion adds x1.5 -> 3x)
         // 1x normal weight
         let weightMultiplier = 1.0;
         if (isFullQuery) {
@@ -333,14 +334,15 @@ export class HybridSearchService {
 
     /**
      * Apply weighted fusion and sorting
-     * CRITICAL: Full query + name match gets additional 2x boost (total 10x with previous 5x)
+     * CRITICAL: Full query + name match gets an additional 2x boost
+     * (on top of the 10x from addEntityScore -> 20x net; non-name full query: 2x * 1.5 = 3x)
      */
     applyFusion(entityScores, bm25Weight, fuzzyWeight, fullQuery) {
         const results = [];
 
         // Additional boost for full query name match
-        const FULL_QUERY_BOOST = 1.5;  // For full query non-name matches (total 3x with previous 2x)
-        const FULL_QUERY_NAME_BOOST = 2.0;  // Extra boost for full query + name (total 10x with previous 5x)
+        const FULL_QUERY_BOOST = 1.5;  // For full query non-name matches (2x * 1.5 = 3x net)
+        const FULL_QUERY_NAME_BOOST = 2.0;  // Extra boost for full query + name (10x * 2 = 20x net)
 
         entityScores.forEach(entry => {
             // Apply weighted fusion
@@ -354,9 +356,9 @@ export class HybridSearchService {
             // Additional boost if full query matched
             let fullQueryBoost = 1.0;
             if (entry.fullQueryNameMatch) {
-                fullQueryBoost = FULL_QUERY_NAME_BOOST;  // 2x extra = total 10x
+                fullQueryBoost = FULL_QUERY_NAME_BOOST;  // 2x extra = 20x net
             } else if (entry.fullQueryMatch) {
-                fullQueryBoost = FULL_QUERY_BOOST;  // 1.5x extra = total 3x
+                fullQueryBoost = FULL_QUERY_BOOST;  // 1.5x extra = 3x net
             }
 
             const finalBoostedScore = finalScore * termBoost * fullQueryBoost;
