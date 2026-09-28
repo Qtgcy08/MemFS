@@ -25,6 +25,17 @@
 | `searchIntegrator.js` | Routes to hybrid/traditional search, hosts `analyzeDuplicates()` |
 | `dedupWorker.js` | Worker thread module for dedup (parallel compute) |
 
+### Index rebuild scheduling (`searchIntegrator.js`)
+
+`rebuildIndex()` never blocks: it flips `isIndexed` off and re-arms a *trailing*
+timer (`INDEX_REBUILD_IDLE_MS = 500`, capped by `INDEX_REBUILD_MAX_DELAY_MS = 5000`),
+so N writes inside one tool call cost **one** full BM25+Fuse rebuild instead of N.
+`_indexGeneration` is bumped by every mutation: a build that started before a write
+finishes stale and must not set `isIndexed = true` (it re-arms instead).
+`_buildPromise` makes concurrent `ensureIndex()` callers share a single build.
+Correctness never depends on the timer firing — `searchNode()` awaits `ensureIndex()`
+before searching, so a stale index is never served.
+
 ## CLI Args (args > env)
 
 | Arg | Env fallback | Description |
@@ -102,6 +113,12 @@ node test_mcp_external_write.mjs
 # Git sync scenarios (standalone)
 node test_gitsync.mjs
 
+# Coalesced index rebuild (standalone, no MEMORY_DIR needed)
+# Guards: N writes in one tool call -> 1 rebuild; a write during a build must not
+# let the stale build mark the index ready; concurrent ensureIndex() shares one
+# build; updateObservation pays a single save/commit per batch
+node test_index_rebuild_coalesce.mjs
+
 # Fast syntax check
 node --check index.js
 node --check src/tfidf/bm25Search.js
@@ -116,6 +133,6 @@ Quirks:
 
 ## Branches
 
-- `dev` — stale: 28 commits behind `master`, no unique commits (superseded)
+- `dev` — working branch (was 28 commits behind `master`; fast-forwarded to it, no unique commits lost)
 - `master` — stable releases (v3.8.3, fast-forwarded from origin)
 - `legacy` — v1.3.0 archive

@@ -1478,30 +1478,23 @@ export class KnowledgeGraphManager {
             updatedAt: obs.updatedAt || null
         }));
     }
-    async _updateObservationSingle(observationId, newContent) {
-        return this._runExclusive(async () => {
-        const graph = await this.loadGraph();
-        
+    // Apply one observation update to the in-memory graph. Pure mutation: the
+    // caller owns persistence, so a batch pays for one saveGraph instead of N.
+    _applyObservationUpdate(graph, observationId, newContent) {
         const observation = graph.observations.find(o => o.id === observationId);
         if (!observation) {
             throw new Error(`Observation with id ${observationId} not found`);
         }
-        
+
         // Update the observation content - all linked entities will see this change
         observation.content = newContent;
         observation.updatedAt = getCurrentTimestamp();  // Track when observation was updated
-        
+
         // Find all entities that reference this observation
         const linkedEntities = graph.entities
             .filter(e => e.observationIds?.includes(observationId))
             .map(e => e.name);
-        
-        // Set operation context for git commit
-        const contentPreview = newContent.length > 20 ? newContent.substring(0, 17) + '...' : newContent;
-        this._setOperation('updateObservation', String(observationId), contentPreview);
-        
-        await this.saveGraph(graph);
-        
+
         return {
             observationId: observationId,
             oldContent: observation.content,
@@ -1510,8 +1503,24 @@ export class KnowledgeGraphManager {
             updatedAt: formatTimestamp(getCurrentTimestamp())?.value,
             createdAt: formatTimestamp(observation.createdAt)?.value
         };
+    }
+
+    async _updateObservationSingle(observationId, newContent) {
+        return this._runExclusive(async () => {
+        const graph = await this.loadGraph();
+
+        const result = this._applyObservationUpdate(graph, observationId, newContent);
+
+        // Set operation context for git commit
+        const contentPreview = newContent.length > 20 ? newContent.substring(0, 17) + '...' : newContent;
+        this._setOperation('updateObservation', String(observationId), contentPreview);
+
+        await this.saveGraph(graph);
+
+        return result;
         });
     }
+
     async listNode() {
         const graph = await this.loadGraph();
         
@@ -1532,12 +1541,32 @@ export class KnowledgeGraphManager {
     async updateObservation(updates) {
         // Defensive: ensure updates is an array
         const updateArray = Array.isArray(updates) ? updates : [];
-        const results = [];
-        for (const u of updateArray) {
-            const result = await this._updateObservationSingle(u.observationId, u.newContent);
-            results.push(result);
+        if (updateArray.length === 0) return [];
+
+        // A single update keeps the per-item load/save path
+        if (updateArray.length === 1) {
+            const single = updateArray[0];
+            return [await this._updateObservationSingle(single.observationId, single.newContent)];
         }
-        return results;
+
+        // Batch: one load, one save, one commit and one index rebuild for the
+        // whole group instead of one per item. Atomic: a bad id aborts the whole
+        // batch before anything is written.
+        return this._runExclusive(async () => {
+            const graph = await this.loadGraph();
+            const results = [];
+            for (const u of updateArray) {
+                results.push(this._applyObservationUpdate(graph, u.observationId, u.newContent));
+            }
+
+            const firstId = updateArray[0].observationId;
+            const lastId = updateArray[updateArray.length - 1].observationId;
+            this._setOperation('updateObservation',
+                `${updateArray.length} items`, `#${firstId}-${lastId}`);
+
+            await this.saveGraph(graph);
+            return results;
+        });
     }
     async listGraph() {
         return this.loadGraph();

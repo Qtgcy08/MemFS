@@ -19,6 +19,12 @@ function formatIndexSize(sizeBytes) {
     }
     return `${sizeBytes} B`;
 }
+// Coalesced index rebuild: wait for the write burst to go quiet before paying
+// for a full BM25 + Fuse rebuild, so N writes in one tool call cost one rebuild
+// instead of N. Trailing debounce; the cap keeps a writer that never pauses
+// from starving the rebuild forever.
+const INDEX_REBUILD_IDLE_MS = 500;
+const INDEX_REBUILD_MAX_DELAY_MS = 5000;
 
 /**
  * Format timestamp object to string for API response
@@ -70,6 +76,17 @@ export class SearchIntegrator {
         this.traditionalSearcher = new TraditionalSearcher();
 
         this.isIndexed = false;
+
+        // Index rebuild scheduling. Any mutation bumps _indexGeneration, so a
+        // build that started before that mutation cannot report the index ready.
+        this._indexGeneration = 0;
+        // In-flight build, shared by every concurrent ensureIndex() caller
+        this._buildPromise = null;
+        // Trailing debounce timer + anti-starvation cap timer
+        this._rebuildTimer = null;
+        this._rebuildMaxTimer = null;
+        this._rebuildScheduled = false;
+        this._rebuildRunning = false;
     }
 
     /**
@@ -79,13 +96,37 @@ export class SearchIntegrator {
     async ensureIndex(label = 'Index built') {
         if (this.isIndexed) return;
 
+        // Several callers can pass the guard above before any of them finishes
+        // building, so share one in-flight build instead of running them all.
+        if (this._buildPromise) return this._buildPromise;
+
+        const generation = this._indexGeneration;
         const startTime = Date.now();
-        const graph = await this.manager.loadGraph();
-        await this.hybridService.buildIndex(graph.entities, graph.observations);
-        this.isIndexed = true;
-        const elapsed = Date.now() - startTime;
-        const indexSizeStr = formatIndexSize(this.getIndexSize());
-        console.error(`[MCP Server] ${label}: ${indexSizeStr} in ${elapsed}ms at ${new Date().toISOString()}`);
+
+        this._buildPromise = (async () => {
+            const graph = await this.manager.loadGraph();
+            await this.hybridService.buildIndex(graph.entities, graph.observations);
+
+            // A write that landed while we were building bumped the generation:
+            // this index is already stale, so do not report it as ready.
+            this.isIndexed = generation === this._indexGeneration;
+
+            const elapsed = Date.now() - startTime;
+            const stats = this.hybridService.tfidfSearcher.getStats();
+            const indexSizeStr = formatIndexSize(stats.indexSizeBytes || 0);
+            console.error(`[MCP Server] ${label}: ${indexSizeStr} in ${elapsed}ms at ${new Date().toISOString()}`);
+
+            if (!this.isIndexed) {
+                // Keep the index fresh without blocking the caller
+                this._scheduleRebuild();
+            }
+        })();
+
+        try {
+            await this._buildPromise;
+        } finally {
+            this._buildPromise = null;
+        }
     }
 
     /**
@@ -397,35 +438,73 @@ export class SearchIntegrator {
     }
 
     /**
-     * Rebuild index - schedules background rebuild, doesn't block
+     * Mark the index stale and schedule a coalesced rebuild. Never blocks.
+     *
+     * Every mutation advances the generation, so a rebuild that started before
+     * a write must not mark the index ready when it finishes. Repeated calls
+     * inside the idle window collapse into a single rebuild.
      */
     rebuildIndex() {
         // Mark as needing rebuild
         this.isIndexed = false;
         this.hybridService.isIndexed = false;
-        
+
+        // Any write invalidates the result of a build already in flight
+        this._indexGeneration++;
+
         // Don't await - rebuild in background
         this._scheduleRebuild();
     }
 
     /**
-     * Schedule background rebuild with debounce
+     * Schedule a coalesced background rebuild (trailing debounce).
+     * Every new write pushes the rebuild out, so a burst of N writes pays for
+     * one rebuild instead of N, while the cap timer keeps a writer that never
+     * pauses from starving it forever.
      */
     _scheduleRebuild() {
-        if (this._rebuildScheduled) return;
         this._rebuildScheduled = true;
-        
-        setTimeout(async () => {
-            try {
-                // ensureIndex logs 'Index rebuilt' when label is passed
-                // If already indexed (e.g. by a concurrent searchNode call), returns silently
-                await this.ensureIndex('Index rebuilt');
-            } catch (e) {
-                console.error('[MCP Server] Index rebuild failed:', e.message);
-            } finally {
-                this._rebuildScheduled = false;
-            }
-        }, 100);
+
+        if (this._rebuildTimer) clearTimeout(this._rebuildTimer);
+        this._rebuildTimer = setTimeout(() => this._runRebuild(), INDEX_REBUILD_IDLE_MS);
+
+        if (!this._rebuildMaxTimer) {
+            this._rebuildMaxTimer = setTimeout(() => this._runRebuild(), INDEX_REBUILD_MAX_DELAY_MS);
+        }
+    }
+
+    /**
+     * Run the scheduled rebuild; ensureIndex() re-arms us if it went stale
+     */
+    async _runRebuild() {
+        if (this._rebuildRunning) return;
+        this._rebuildRunning = true;
+        this._clearRebuildTimers();
+
+        try {
+            // ensureIndex logs 'Index rebuilt' when label is passed
+            // If already indexed (e.g. by a concurrent searchNode call), returns silently
+            await this.ensureIndex('Index rebuilt');
+        } catch (e) {
+            console.error('[MCP Server] Index rebuild failed:', e.message);
+        } finally {
+            this._rebuildRunning = false;
+        }
+    }
+
+    /**
+     * Drop any pending rebuild timers
+     */
+    _clearRebuildTimers() {
+        if (this._rebuildTimer) {
+            clearTimeout(this._rebuildTimer);
+            this._rebuildTimer = null;
+        }
+        if (this._rebuildMaxTimer) {
+            clearTimeout(this._rebuildMaxTimer);
+            this._rebuildMaxTimer = null;
+        }
+        this._rebuildScheduled = false;
     }
 
     /**
