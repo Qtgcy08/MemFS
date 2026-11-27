@@ -2001,7 +2001,7 @@ server.registerTool("createRelation", {
 // Register add_observations tool
  server.registerTool("addObservation", {
     title: "Add Observation",
-    description: "Add observations to multiple entities. Supports two modes:\n1. Create: provide 'contents' array to create new observations (deduplication applies)\n2. Link: provide 'observationIds' (single ID or array) to link to existing observations\n\nMode selection is determined by which fields are provided (mutually exclusive per item).",
+    description: "Add observations to multiple entities. Each item MUST include mode: 'create' (with entityName + contents) or 'link' (with entityName + observationIds). Mode is a required discriminated field, not inferred from other fields; items without it are rejected.",
     inputSchema: {
         observations: withArrayFallback(z.array(z.discriminatedUnion('mode', [
             z.object({
