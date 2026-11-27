@@ -201,7 +201,11 @@ const gitSync = {
             }
             // gc.autoDetach=false keeps the child alive until the pack finishes,
             // so the second count is not racing a detached background gc.
-            execFileSafe('git', ['-c', 'gc.autoDetach=false', 'gc', '--auto'],
+            // -c gc.auto=1000 pins the threshold in the call, so it travels with
+            // the code instead of depending on each memory repo's local config
+            // (the git default is 6700, which would outlast ~2233 commits).
+            execFileSafe('git',
+                ['-c', 'gc.autoDetach=false', '-c', 'gc.auto=1000', 'gc', '--auto'],
                 { cwd: this.memoryDir }, (gcErr) => {
                     if (gcErr) {
                         this.log('warn', `gc --auto failed: ${gcErr.message}`);

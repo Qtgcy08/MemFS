@@ -70,8 +70,8 @@ File lock via `fs.mkdir` atomicity (`.memory.lock/` + `info` PID file). Cross-pr
 
 `gitSync` is a module-level object (not a class), created at `index.js:137`.
 - `gcThreshold: 0`, `gcCounter: 0`, `gcRunning: false` — fire-and-forget `git gc --auto` counter
-- The commit counter is only a check cadence: git packs on loose objects (`gc.auto`, repo-local 1000), not on commits; `runGc()` logs the loose count before/after
-- Auto-gc does not block the mutation pipeline; `execFile(...)` is not awaited
+- The commit counter is only a check cadence: git packs on loose objects, not on commits; `runGc()` calls `git -c gc.auto=1000 gc --auto` and logs the loose count before/after, so the threshold travels with the code
+- Auto-gc does not block the mutation pipeline; `execFileSafe(...)` is not awaited
 
 ## Code Conventions
 
