@@ -48,7 +48,7 @@ before searching, so a stale index is never served.
 | `--port <n>` | — | SSE port (default 3100) |
 | `--token <str>` | — | SSE auth token |
 | `--duplicates` | — | Enable analyzeDuplicates tool (optional) |
-| `--autogc <N>` | — | Auto `git gc --auto` every N commits (default 20) |
+| `--autogc <N>` | — | Check `git gc --auto` every N commits (default: off; bare `--autogc` uses 20) |
 
 ## Model
 
@@ -68,9 +68,10 @@ File lock via `fs.mkdir` atomicity (`.memory.lock/` + `info` PID file). Cross-pr
 
 ## gitSync
 
-`gitSync` is a module-level object (not a class), created at `index.js:114`.
-- `gcThreshold: 0`, `gcCounter: 0` — fire-and-forget async `git gc --auto` counter
-- Auto-gc does not block the mutation pipeline; `execFile('git', ['gc', '--auto'])` is not awaited
+`gitSync` is a module-level object (not a class), created at `index.js:137`.
+- `gcThreshold: 0`, `gcCounter: 0`, `gcRunning: false` — fire-and-forget `git gc --auto` counter
+- The commit counter is only a check cadence: git packs on loose objects (`gc.auto`, repo-local 1000), not on commits; `runGc()` logs the loose count before/after
+- Auto-gc does not block the mutation pipeline; `execFile(...)` is not awaited
 
 ## Code Conventions
 

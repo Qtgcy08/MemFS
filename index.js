@@ -114,12 +114,33 @@ export async function ensureMemoryFilePath() {
 
 // Git Sync 功能 - 自动提交记忆文件到 git
 // Git Sync feature - auto-commit memory file to git
+
+// execFile throws synchronously when the spawn itself fails (git missing,
+// sandbox denies pipes); route that into the callback so callers can recover.
+function execFileSafe(file, args, options, callback) {
+    try {
+        execFile(file, args, options, callback);
+    } catch (err) {
+        callback(err);
+    }
+}
+
+// Read the loose-object count from `git count-objects -v`; null when absent.
+function countLooseObjects(cwd, callback) {
+    execFileSafe('git', ['count-objects', '-v'], { cwd }, (err, stdout) => {
+        if (err) return callback(err);
+        const match = /^count:\s*(\d+)/m.exec(stdout || '');
+        callback(null, match ? Number(match[1]) : null);
+    });
+}
+
 const gitSync = {
     enabled: false,
     initialized: false,
     memoryDir: null,
     gcThreshold: 0,
     gcCounter: 0,
+    gcRunning: false,
     
     // Check if git sync is enabled
     isEnabled() {
@@ -162,17 +183,42 @@ const gitSync = {
     },
     
     // Run git gc --auto asynchronously (fire-and-forget)
+    // gc --auto exits 0 even when it decides nothing needs packing, so compare
+    // the loose-object count before and after instead of trusting the exit code.
     runGc() {
         if (this.gcThreshold <= 0) return;
         this.gcCounter++;
         if (this.gcCounter < this.gcThreshold) return;
+        if (this.gcRunning) return;
         this.gcCounter = 0;
-        execFile('git', ['gc', '--auto'], { cwd: this.memoryDir }, (err) => {
-            if (err) {
-                this.log('warn', `gc --auto failed: ${err.message}`);
-            } else {
-                this.log('info', 'gc --auto completed');
+        this.gcRunning = true;
+        const done = () => { this.gcRunning = false; };
+        countLooseObjects(this.memoryDir, (beforeErr, before) => {
+            if (beforeErr) {
+                this.log('warn', `gc --auto aborted: count-objects failed: ${beforeErr.message}`);
+                done();
+                return;
             }
+            // gc.autoDetach=false keeps the child alive until the pack finishes,
+            // so the second count is not racing a detached background gc.
+            execFileSafe('git', ['-c', 'gc.autoDetach=false', 'gc', '--auto'],
+                { cwd: this.memoryDir }, (gcErr) => {
+                    if (gcErr) {
+                        this.log('warn', `gc --auto failed: ${gcErr.message}`);
+                        done();
+                        return;
+                    }
+                    countLooseObjects(this.memoryDir, (afterErr, after) => {
+                        if (afterErr) {
+                            this.log('warn',
+                                `gc --auto ran, count-objects failed: ${afterErr.message}`);
+                        } else {
+                            this.log('info',
+                                `gc --auto checked: loose objects ${before ?? '?'} -> ${after ?? '?'}`);
+                        }
+                        done();
+                    });
+                });
         });
     },
 
@@ -2575,7 +2621,8 @@ async function main() {
     console.error(`[Stats] Index size: ${indexSizeStr}`);
     console.error(`[MCP Server] Memory directory: ${memoryDir}`);
     if (gitSync.gcThreshold > 0) {
-        console.error(`[Git] Auto-GC enabled, threshold: ${gitSync.gcThreshold}`);
+        console.error(
+            `[Git] Auto-GC check every ${gitSync.gcThreshold} commits (git packs on gc.auto)`);
     }
 }
 
