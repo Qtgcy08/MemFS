@@ -5,7 +5,7 @@
 
 import { HybridSearchService } from './hybridSearchService.js';
 import { TraditionalSearcher } from './traditionalSearch.js';
-import { SqliteIndex, fingerprintOf } from './sqliteIndex.js';
+import { SqliteIndex, fingerprintOf, INDEX_SCHEMA_VERSION } from './sqliteIndex.js';
 import { Worker } from 'worker_threads';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -141,6 +141,17 @@ export class SearchIntegrator {
      * Record that a write touched this entity, so the next build can be incremental.
      * @param {string} entityName
      */
+    /**
+     * Mark several entities as needing re-indexing - one save can touch many,
+     * and the caller only knows the names, not the documents behind them.
+     * @param {string[]} names
+     */
+    markEntitiesDirty(names) {
+        if (!names || names.length === 0) return;
+        for (const name of names) this._dirty.add(name);
+        this.rebuildIndex();
+    }
+
     markEntityDirty(entityName) {
         if (!entityName) return;
         this._dirty.add(entityName);

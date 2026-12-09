@@ -922,9 +922,71 @@ export class KnowledgeGraphManager {
             mtimeMs,
             size
         };
+        // loadGraph hands out this very object, so a write mutates it in place and
+        // there is nothing left to diff against afterwards. Keep a signature copy.
+        this._signatures = this._buildSignatures(graph);
     }
     
+    /**
+     * Entity names whose indexed text this write changed. Observations are shared
+     * inodes, so a changed observation dirties every entity that references it -
+     * missing one leaves that entity's copy unsearchable while the original stays
+     * findable, which is the hardest kind of index bug to notice.
+     * @param {object} previous
+     * @param {object} next
+     * @returns {string[]}
+     */
+    _entitySignature(entity) {
+        return JSON.stringify([
+            entity.entityType,
+            entity.definition || '',
+            entity.definitionSource === undefined ? null : entity.definitionSource,
+            entity.observationIds || []
+        ]);
+    }
+
+    /**
+     * Snapshot taken when the graph is loaded, because the graph object handed to
+     * callers is mutated in place - by the time saveGraph runs there is no "before".
+     * @param {object} graph
+     */
+    _buildSignatures(graph) {
+        return {
+            entities: new Map(graph.entities.map((e) => [e.name, this._entitySignature(e)])),
+            observations: new Map(graph.observations.map((o) => [o.id, o.content]))
+        };
+    }
+
+    _dirtyEntityNames(sigs, next) {
+        const sig = (e) => this._entitySignature(e);
+        const before = new Map(sigs.entities);
+        const beforeObs = sigs.observations;
+        const nextObs = new Map(next.observations.map((o) => [o.id, o.content]));
+
+        const changedObs = new Set();
+        for (const [id, content] of nextObs) {
+            if (beforeObs.get(id) !== content) changedObs.add(id);
+        }
+        for (const id of beforeObs.keys()) {
+            if (!nextObs.has(id)) changedObs.add(id);
+        }
+
+        const dirty = [];
+        for (const e of next.entities) {
+            const changed = before.get(e.name) !== sig(e) ||
+                (e.observationIds || []).some((id) => changedObs.has(id));
+            if (changed) dirty.push(e.name);
+            before.delete(e.name);
+        }
+        for (const name of before.keys()) dirty.push(name);   // deleted entities
+        return dirty;
+    }
+
     async saveGraph(graph) {
+        // The write path is shared by every mutation, so the entity names are not
+        // passed in here - diff against the cached graph instead of asking seven
+        // callers to remember.
+
         const lines = [
             ...graph.entities.map(e => JSON.stringify({
                 type: "entity",
@@ -961,10 +1023,21 @@ export class KnowledgeGraphManager {
         // Clear cache since file was modified
         this._clearCache();
         
-        // Rebuild search index in background (non-blocking)
+        // Rebuild search index in background (non-blocking). Only the entities this
+        // write touched are re-indexed; anything wider (or a cache miss) falls back
+        // to a full rebuild inside the integrator.
         if (this.searchIntegrator) {
-            this.searchIntegrator.rebuildIndex();
+            const dirty = this._signatures ? this._dirtyEntityNames(this._signatures, graph) : null;
+            if (dirty && dirty.length > 0 && dirty.length <= 200) {
+                this.searchIntegrator.markEntitiesDirty(dirty);
+            } else {
+                this.searchIntegrator.rebuildIndex();
+            }
         }
+
+        // The diff above consumed the previous snapshot - replace it now, not before,
+        // or the two sides are the same object and nothing ever looks dirty.
+        this._signatures = this._buildSignatures(graph);
         
         // Auto-commit to git if enabled
         console.error('[Git] About to call autoCommit');
