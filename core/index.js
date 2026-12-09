@@ -15,7 +15,8 @@ import { execSync, execFileSync, execFile } from 'child_process';
 import { createRequire } from 'module';
 import { randomUUID } from 'node:crypto';
 const require = createRequire(import.meta.url);
-const { version: VERSION } = require('./package.json');
+// package.json lives at the skill root, one level above core/
+const { version: VERSION } = require('../package.json');
 
 // Import search modules
 import { SearchIntegrator } from './src/tfidf/searchIntegrator.js';
@@ -25,7 +26,8 @@ let SKILL_CONTENT = null;
 async function getSkillContent() {
     if (SKILL_CONTENT !== null) return SKILL_CONTENT;
     const selfPath = fileURLToPath(import.meta.url);
-    const skillPath = path.join(path.dirname(selfPath), 'skills', 'memfs_best_practices', 'SKILL.md');
+    // SKILL.md lives at the skill root, one level above core/ where this file sits.
+    const skillPath = path.join(path.dirname(selfPath), '..', 'SKILL.md');
     try {
         SKILL_CONTENT = await fs.readFile(skillPath, 'utf-8');
     } catch {

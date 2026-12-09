@@ -3,13 +3,13 @@
   "version": "3.12.10",
   "description": "Knowledge graph management system with BM25 + fuzzy search, inspired by filesystem concepts",
   "type": "module",
-  "main": "index.js",
+  "main": "core/index.js",
   "bin": {
-    "memfs": "index.js"
+    "memfs": "core/index.js"
   },
   "scripts": {
-    "start": "node index.js",
-    "test": "node test_mcp_full.mjs"
+    "start": "node core/index.js",
+    "test": "node core/test_mcp_full.mjs"
   },
   "keywords": [
     "knowledge-graph",

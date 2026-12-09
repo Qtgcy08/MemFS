@@ -6,7 +6,7 @@
 > Inspired by it, though heavily reimagined.
 
 [![Node.js 22+](https://img.shields.io/badge/node-22+-green?style=for-the-badge&logo=node.js)](https://nodejs.org)
-[![中文文档](https://img.shields.io/badge/📖_中文文档-docs%2FREADME__zh--CN.md-blue?style=for-the-badge)](./docs/README_zh-CN.md)
+[![中文文档](https://img.shields.io/badge/📖_中文文档-docs%2FREADME__zh--CN.md-blue?style=for-the-badge)](./core/docs/README_zh-CN.md)
 
 ---
 
@@ -41,13 +41,13 @@ cd MemFS
 npm install
 
 # 3. Run server
-node index.js
+node core/index.js
 
 # Or with CLI args (recommended)
-node index.js --memory-dir ~/my-knowledge --git-autocommit --duplicates --autogc
+node core/index.js --memory-dir ~/my-knowledge --git-autocommit --duplicates --autogc
 
 # Or via environment variables (legacy)
-MEMORY_DIR=~/my-knowledge GITAUTOCOMMIT=true node index.js
+MEMORY_DIR=~/my-knowledge GITAUTOCOMMIT=true node core/index.js
 ```
 
 ### Configure as MCP Server
@@ -87,7 +87,7 @@ MEMORY_DIR=~/my-knowledge GITAUTOCOMMIT=true node index.js
 All configuration now supports CLI arguments with `args > env > default` priority:
 
 ```bash
-node index.js --memory-dir ~/my-knowledge --git-autocommit --duplicates --autogc
+node core/index.js --memory-dir ~/my-knowledge --git-autocommit --duplicates --autogc
 ```
 
 | Arg | Env fallback | Description |
@@ -379,10 +379,10 @@ When enabled (`--git-autocommit` or `GITAUTOCOMMIT=true`), every save to the mem
 
 ```bash
 # Via CLI arg (recommended)
-node index.js --memory-dir /path/to/data --git-autocommit
+node core/index.js --memory-dir /path/to/data --git-autocommit
 
 # Via environment variable
-GITAUTOCOMMIT=true node index.js
+GITAUTOCOMMIT=true node core/index.js
 ```
 
 ### Auto-GC

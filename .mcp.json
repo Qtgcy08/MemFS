@@ -3,7 +3,7 @@
     "memfsForDev": {
       "command": "node",
       "args": [
-        "/home/qty/ai/projects/MemFS/index.js",
+        "/home/qty/ai/projects/MemFS/core/index.js",
         "--memory-dir",
         "/home/qty/ai/projects/MemFS/memory",
         "--duplicates"

@@ -9,6 +9,10 @@ import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Default to the server entry next to this file, so the client works no
+// matter which directory the test or caller runs from.
+const DEFAULT_SERVER_PATH = path.join(__dirname, 'index.js');
+
 /**
  * MCP 客户端类
  * 启动服务器并模拟 MCP 协议调用
@@ -19,7 +23,7 @@ export class MCPClient {
      * @param {object} env - 环境变量
      * @param {string[]} args - 附加 CLI 参数
      */
-    constructor(serverPath = 'index.js', env = {}, args = []) {
+    constructor(serverPath = DEFAULT_SERVER_PATH, env = {}, args = []) {
         this.serverPath = serverPath;
         this.serverDir = path.dirname(path.resolve(serverPath));
         this.env = env;
@@ -229,7 +233,7 @@ export class MCPClient {
  * @returns {MCPClient}
  */
 export function createMCPClient(env = {}, args = []) {
-    return new MCPClient('index.js', env, args);
+    return new MCPClient(DEFAULT_SERVER_PATH, env, args);
 }
 
 export default { MCPClient, createMCPClient };

@@ -15,13 +15,14 @@ temp/
 .test_*.jsonl
 .test_mcp_*/
 .memfs/
-# Skills
-skills/*.zip
 # Generated graph exports
 graph.png
 graph.svg
 graph.pdf
 MemFS/
+# New skill layout: core/ holds the server, SKILL.md lives at the skill root
+core/test_cache/
+core/memory/
 
 # Local artifacts (must never reach the public npm registry)
 export_coversation/
