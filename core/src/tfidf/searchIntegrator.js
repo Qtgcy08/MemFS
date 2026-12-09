@@ -212,7 +212,10 @@ export class SearchIntegrator {
                 this.sqlite = new SqliteIndex(path.join(memoryDir, '.memfs-index.sqlite')).open();
             }
 
-            if (this.sqlite.isFresh(fingerprint)) {
+            // A non-empty dirty set means a write told us which entities changed. Never
+        // let a fingerprint that says "unchanged" override that: it clears the dirty
+        // set on the way out, and the update it skipped is then unrecoverable.
+        if (this._dirty.size === 0 && this.sqlite.isFresh(fingerprint)) {
                 searcher.attachSql(this.sqlite);
                 this._dirty.clear();
                 this.hybridService.isIndexed = true;
