@@ -8,7 +8,7 @@
 //
     // MemFS MCP 服务端的启动参数。
     //
-    // scripts/memfs.js 读取本文件，把这里的 args 原样交给服务端，
+    // scripts/cli.js 读取本文件，把这里的 args 原样交给服务端，
     // 模型就不必每次在命令行上复述一长串参数。
     //
     // 首次使用请先读 reference/INIT.md——它说明每一项的含义与怎么改。

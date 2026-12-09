@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * memfs.js — 从命令行操作 MemFS
+ * cli.js — 从命令行操作 MemFS
  *
  * 模型可以用它在 CLI 里直接读写知识库，不必每次都写一长串 MCP 参数：
  * 启动参数由 settings/memfs_args.jsonc 提供，本脚本读取后原样交给服务端。
  *
  * 用法：
- *   node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]
- *   node scripts/memfs.js --list
- *   node scripts/memfs.js --help
+ *   node scripts/cli.js <工具名> [--参数 值 ...] [--raw]
+ *   node scripts/cli.js --list
+ *   node scripts/cli.js --help
  *
  * 输出走 stdout（JSON），日志走 stderr，因此可以直接接管道：
- *   node scripts/memfs.js searchNode --query "IOE" | jq '.entities[].name'
+ *   node scripts/cli.js searchNode --query "IOE" | jq '.entities[].name'
  *
  * 首次使用请先读 reference/INIT.md。
  */
@@ -328,20 +328,20 @@ async function readJsonArg(spec) {
 
 function usage() {
     const lines = [
-        'memfs.js — 从命令行操作 MemFS',
+        'cli.js — 从命令行操作 MemFS',
         '',
         '用法:',
-        '  node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]',
-        '  node scripts/memfs.js <工具名> --json <file|@file|->',
-        '  node scripts/memfs.js --list [工具名]        (--list-json 给原始 JSON)',
-        '  node scripts/memfs.js --help',
+        '  node scripts/cli.js <工具名> [--参数 值 ...] [--raw]',
+        '  node scripts/cli.js <工具名> --json <file|@file|->',
+        '  node scripts/cli.js --list [工具名]        (--list-json 给原始 JSON)',
+        '  node scripts/cli.js --help',
         '',
         '示例:',
-        '  node scripts/memfs.js searchNode --query "IOE 理论"',
-        '  node scripts/memfs.js readNode --names "IOE理论" --names "劳动所得理论"',
-        '  node scripts/memfs.js searchNode --query "IOE" | jq -r ".entities[].name"',
-        '  node scripts/memfs.js addObservation --json payload.json',
-        '  echo $PAYLOAD | node scripts/memfs.js addObservation --json -',
+        '  node scripts/cli.js searchNode --query "IOE 理论"',
+        '  node scripts/cli.js readNode --names "IOE理论" --names "劳动所得理论"',
+        '  node scripts/cli.js searchNode --query "IOE" | jq -r ".entities[].name"',
+        '  node scripts/cli.js addObservation --json payload.json',
+        '  echo $PAYLOAD | node scripts/cli.js addObservation --json -',
         '',
         '参数说明:',
         '  --json <spec>  整个参数对象从文件/@文件/stdin 读，命令行上不出现引号',

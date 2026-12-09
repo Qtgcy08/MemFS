@@ -1,6 +1,6 @@
 # INIT — MemFS CLI 首次配置
 
-> 什么时候读这份文档：**只有**当你第一次要用 `scripts/memfs.js` 从命令行操作 MemFS 时。
+> 什么时候读这份文档：**只有**当你第一次要用 `scripts/cli.js` 从命令行操作 MemFS 时。
 > 通过 MCP 接入的话不需要读它——那条路径不需要这一步。
 >
 > 这是一次性配置说明，不属于每次操作都要读的规范，所以放在 `reference/` 而不是 `SKILL.md`。
@@ -9,7 +9,7 @@
 
 ## 一、CLI 是什么
 
-`scripts/memfs.js` 让模型（或人）在命令行里直接操作 MemFS，
+`scripts/cli.js` 让模型（或人）在命令行里直接操作 MemFS，
 它做的事只有三件：
 
 1. 读 `settings/memfs_args.jsonc`，拿到服务端的启动参数——不必每次都手写一长串 MCP 启动参数；
@@ -19,13 +19,13 @@
 日志全部走 stderr，所以 stdout 干净到可以直接进管道：
 
 ```bash
-node scripts/memfs.js searchNode --query "IOE" | jq -r ".entities[].name"
-node scripts/memfs.js readNode --names "IOE理论" | jq ".observations[].content"
+node scripts/cli.js searchNode --query "IOE" | jq -r ".entities[].name"
+node scripts/cli.js readNode --names "IOE理论" | jq ".observations[].content"
 ```
 
 ## 二、首次配置：创建 settings/memfs_args.jsonc
 
-仓库里已经有一份样例（在 `settings/memfs_args.jsonc`）。**它必须存在**——不存在时 `memfs.js` 会拒绝启动并提示你来读这份文档，而不是拿默认参数瞎跑一个连到错误记忆目录的服务端。
+仓库里已经有一份样例（在 `settings/memfs_args.jsonc`）。**它必须存在**——不存在时 `cli.js` 会拒绝启动并提示你来读这份文档，而不是拿默认参数瞎跑一个连到错误记忆目录的服务端。
 
 要改的是这几项：
 
@@ -58,18 +58,18 @@ node scripts/memfs.js readNode --names "IOE理论" | jq ".observations[].content
 
 ### 这个文件支持 JSONC
 
-可以有 `//` 注释、也可以有尾逗号——标准 JSON 不允许，但这里可以，因为 `memfs.js` 自己解析。
+可以有 `//` 注释、也可以有尾逗号——标准 JSON 不允许，但这里可以，因为 `cli.js` 自己解析。
 写错了它会报「解析失败」并指出位置，不会静默用半截配置。
 
 ## 三、命令怎么写
 
 ```bash
-node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]
-node scripts/memfs.js --list            # 工具与参数（可读文本，描述截断）
-node scripts/memfs.js --list-json       # 同一份清单的原始 JSON
-node scripts/memfs.js --help            # CLI 自身的 flag
-node scripts/memfs.js --list X          # 单个工具的参数说明（文本，描述不截断）
-node scripts/memfs.js --list-json X     # 该工具的原始 JSON
+node scripts/cli.js <工具名> [--参数 值 ...] [--raw]
+node scripts/cli.js --list            # 工具与参数（可读文本，描述截断）
+node scripts/cli.js --list-json       # 同一份清单的原始 JSON
+node scripts/cli.js --help            # CLI 自身的 flag
+node scripts/cli.js --list X          # 单个工具的参数说明（文本，描述不截断）
+node scripts/cli.js --list-json X     # 该工具的原始 JSON
 ```
 
 **文本版是默认**：模型日常不需要读 schema，`--list` 直接给「参数名 / 类型 / 是否必填 / 一句话说明」。只有真要写解析器或排查 schema 时才用 `--list-json`。
@@ -80,10 +80,10 @@ node scripts/memfs.js --list-json X     # 该工具的原始 JSON
 
 ```bash
 # 从文件
-node scripts/memfs.js createEntity --json payload.json
+node scripts/cli.js createEntity --json payload.json
 
 # 从 stdin（适合管道后处理）
-cat payload.json | node scripts/memfs.js addObservation --json -
+cat payload.json | node scripts/cli.js addObservation --json -
 ```
 
 `payload.json` 就是工具参数的完整 JSON 对象，与服务端 schema 一一对应：
@@ -98,8 +98,8 @@ cat payload.json | node scripts/memfs.js addObservation --json -
 要看某个工具收什么参数，直接问服务端：
 
 ```bash
-node scripts/memfs.js --list                      # 全部工具的入参（文本）
-node scripts/memfs.js --list addObservation       # 单个工具的参数说明（文本）
+node scripts/cli.js --list                      # 全部工具的入参（文本）
+node scripts/cli.js --list addObservation       # 单个工具的参数说明（文本）
 ```
 
 参数到工具参数的映射规则：
@@ -115,8 +115,8 @@ node scripts/memfs.js --list addObservation       # 单个工具的参数说明�
 **数组与对象类型的参数要写成 JSON 字符串**——工具的 schema 要求数组，而命令行只能传字符串：
 
 ```bash
-node scripts/memfs.js createEntity --entities '[{"name":"新概念","entityType":"/工具/","definition":"…"}]'
-node scripts/memfs.js addObservation --observations '[{"mode":"create","entityName":"新概念","contents":["第一条观察"]}]'
+node scripts/cli.js createEntity --entities '[{"name":"新概念","entityType":"/工具/","definition":"…"}]'
+node scripts/cli.js addObservation --observations '[{"mode":"create","entityName":"新概念","contents":["第一条观察"]}]'
 ```
 
 `addObservation` 的每一项都必须带 `mode`（`create` 或 `link`），这是必填的判别式，不会从其他字段推断——
