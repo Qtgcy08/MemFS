@@ -275,6 +275,29 @@ async function readJsonArg(spec) {
 }
 
 
+// ---------------------------------------------------------------- 输出清洗
+
+/**
+ * 去掉检索结果里的结构性噪声，保留内容。
+ * observationIds -> observationCount；_related 删除。
+ * 默认输出走这里，--raw 走原始 MCP 响应。
+ */
+function compact(value) {
+    if (Array.isArray(value)) return value.map(compact);
+    if (value === null || typeof value !== 'object') return value;
+
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+        if (k === '_related') continue;
+        if (k === 'observationIds') {
+            if (Array.isArray(v) && v.length > 0) out.observationCount = v.length;
+            continue;
+        }
+        out[k] = compact(v);
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- 主流程
 
 function usage() {
@@ -297,6 +320,7 @@ function usage() {
         '',
         '参数说明:',
         '  --json <spec>  整个参数对象从文件/@文件/stdin 读，命令行上不出现引号',
+        '  --pretty       默认输出为单行紧凑 JSON，加此项换回缩进',
         '  --raw          输出完整 MCP 响应（默认只输出工具结果）',
         '  --list         列出工具与服务端 schema 里的参数',
         '  --help-tool    打印某个工具的 inputSchema 原文',
@@ -320,6 +344,14 @@ async function main() {
     const argvRest = configIdx >= 0
         ? [...argv.slice(0, configIdx), ...argv.slice(configIdx + 2)]
         : argv;
+
+    // howWork 的返回值就是 skill 根的 SKILL.md 原文。
+    // 等价于读文件，所以本地直接给，不为它拉起一个服务端进程。
+    const firstPositional = argvRest.find((a) => !a.startsWith('--'));
+    if (firstPositional === 'howWork') {
+        console.log(await fs.readFile(path.join(ROOT, 'SKILL.md'), 'utf8'));
+        return;
+    }
 
     const config = await loadConfig(configPath);
 
@@ -378,7 +410,8 @@ async function main() {
         const byName = new Map(tools.map((t) => [t.name, t]));
 
         if (argvRest.includes('--list')) {
-            const view = tools.map((t) => ({
+            // howWork 由 CLI 本地读 SKILL.md 提供，不走 MCP，故不列出。
+            const view = tools.filter((t) => t.name !== 'howWork').map((t) => ({
                 name: t.name,
                 description: t.description,
                 params: Object.entries((t.inputSchema && t.inputSchema.properties) || {})
@@ -419,7 +452,8 @@ async function main() {
             process.exit(2);
         }
 
-        const rest = argvRest.slice(nameIndex + 1).filter((a) => a !== '--raw');
+        const rest = argvRest.slice(nameIndex + 1)
+            .filter((a) => a !== '--raw' && a !== '--pretty');
 
         // --json <file|@file|-> 提供整个参数对象；其余 --key value 覆盖它。
         // 这样结构化参数不必出现在命令行上，转义问题从根上消失。
@@ -444,14 +478,24 @@ async function main() {
             console.log(JSON.stringify(result, null, 2));
         } else {
             const text = result && result.content && result.content[0] && result.content[0].text;
+            let data = null;
             if (typeof text === 'string') {
                 try {
-                    console.log(JSON.stringify(JSON.parse(text), null, 2));
+                    data = JSON.parse(text);
                 } catch {
                     console.log(text);
                 }
             } else {
-                console.log(JSON.stringify(result, null, 2));
+                data = result;
+            }
+            if (data !== null) {
+                // 默认输出清洗两件事：
+                // 1. observationIds 是裸 ID 列表（几十个数字），_related 是搜索侧边信息，
+                //    两者对判断没有增量信息；用 observationCount 保留数量。
+                // 2. 不做缩进——JSON 的缩进在这里占了一半以上的体积，
+                //    而模型读单行 JSON 不比读缩进 JSON 差。--pretty 换回缩进。
+                const pretty = argvRest.includes('--pretty');
+                console.log(JSON.stringify(compact(data), null, pretty ? 2 : 0));
             }
         }
     } catch (err) {
