@@ -274,6 +274,41 @@ export class NaturalTfIdfSearcher {
     }
 
     /**
+     * Index one entity into SQLite, replacing its previous documents.
+     *
+     * The tokenization is the same three helpers buildIndexToSql uses, so an
+     * incrementally updated entity is tokenized exactly like a rebuilt one.
+     *
+     * @param {import('./sqliteIndex.js').SqliteIndex} sqlite
+     * @param {object} entity
+     * @param {Map} obsContentMap
+     */
+    indexEntityToSql(sqlite, entity, obsContentMap) {
+        const add = (content, field, observationId = null, extraTokens = []) => {
+            const docId = field === 'observation'
+                ? 'obs:' + observationId
+                : 'entity:' + entity.name + ':' + field;
+            const boldTokens = extractBoldTokens(content);
+            const cleanContent = content.replace(/\*\*[^*]+\*\*/g, '');
+            const tokens = new Set([
+                ...tokenizeForIndex(cleanContent), ...extraTokens, ...boldTokens
+            ]);
+            sqlite.upsertDocument({ docId, entityName: entity.name, field, tokens, boldTokens });
+        };
+
+        add(entity.name, 'name');
+        if (entity.entityType) {
+            add(entity.entityType, 'entityType', null, tokenizeEntityTypePath(entity.entityType));
+        }
+        if (entity.definition) add(entity.definition, 'definition');
+        if (entity.definitionSource) add(entity.definitionSource, 'definitionSource');
+        for (const obsId of entity.observationIds || []) {
+            const content = obsContentMap.get(obsId);
+            if (content) add(content, 'observation', obsId);
+        }
+    }
+
+    /**
      * Serve searches from SQLite instead of the heap.
      * Only the storage of the postings moves; the scoring maths does not.
      * @param {import('./sqliteIndex.js').SqliteIndex} sqlite

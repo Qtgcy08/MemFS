@@ -93,6 +93,9 @@ export class SearchIntegrator {
         this.sqlite = null;
         this.sqliteDisabled = false;
         this._sqliteSize = null;
+        // Entities touched since the last build. A write names the entity it
+        // changed, so the next build only re-indexes those.
+        this._dirty = new Set();
     }
 
     /**
@@ -135,6 +138,42 @@ export class SearchIntegrator {
     }
 
     /**
+     * Record that a write touched this entity, so the next build can be incremental.
+     * @param {string} entityName
+     */
+    markEntityDirty(entityName) {
+        if (!entityName) return;
+        this._dirty.add(entityName);
+        this.rebuildIndex();
+    }
+
+    /**
+     * Apply the pending entity changes to the existing index.
+     * Each dirty entity has its documents dropped and re-indexed; everything
+     * else in the database is left alone.
+     * @param {object} graph
+     * @param {string} fingerprint
+     */
+    _buildIncremental(graph, fingerprint) {
+        const sqlite = this.sqlite;
+        const searcher = this.hybridService.tfidfSearcher;
+        const obsContentMap = new Map();
+        for (const obs of graph.observations) obsContentMap.set(obs.id, obs.content);
+
+        const names = Array.from(this._dirty);
+        this._dirty.clear();
+        for (const name of names) {
+            sqlite.removeEntity(name);
+            const entity = graph.entities.find(e => e.name === name);
+            if (entity) searcher.indexEntityToSql(sqlite, entity, obsContentMap);
+        }
+        sqlite.refreshStats(fingerprint);
+        searcher.attachSql(sqlite);
+        this.hybridService.isIndexed = true;
+        this._sqliteSize = null;
+    }
+
+    /**
      * Build the index, preferring the SQLite copy when a memory directory is known.
      *
      * The database is a cache over memory.jsonl: whenever the fingerprint of the
@@ -165,8 +204,18 @@ export class SearchIntegrator {
 
             if (this.sqlite.isFresh(fingerprint)) {
                 searcher.attachSql(this.sqlite);
+                this._dirty.clear();
                 this.hybridService.isIndexed = true;
                 return 'sqlite, reused';
+            }
+
+            // A write that named its entity can be applied to the existing index
+            // instead of re-tokenizing the whole corpus.
+            if (this._dirty.size > 0 && this.sqlite.getStats().totalDocs > 0 &&
+                this.sqlite.getSchemaVersion() === INDEX_SCHEMA_VERSION) {
+                const touched = this._dirty.size;
+                this._buildIncremental(graph, fingerprint);
+                return 'sqlite, incremental (' + touched + ' entities)';
             }
 
             searcher.buildIndexToSql(this.sqlite, graph.entities, graph.observations, fingerprint);

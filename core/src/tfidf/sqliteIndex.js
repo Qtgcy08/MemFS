@@ -159,6 +159,35 @@ export class SqliteIndex {
             'SELECT doc_id AS docId, entity_name AS entityName, field, len FROM docs'
         );
         this.stmt.entityCount = db.prepare('SELECT COUNT(*) AS n FROM entities');
+
+        // Incremental-maintenance statements. A write to memory.jsonl touches one
+        // entity, not the corpus, so the update path replaces single documents.
+        this.stmt.findDoc = db.prepare('SELECT id FROM docs WHERE doc_id = ?');
+        this.stmt.deletePostingsFor = db.prepare('DELETE FROM postings WHERE doc_id = ?');
+        this.stmt.deleteBoldFor = db.prepare('DELETE FROM bold WHERE doc_id = ?');
+        this.stmt.tokensOfDoc = db.prepare('SELECT token_id FROM postings WHERE doc_id = ?');
+        this.stmt.deleteDoc = db.prepare('DELETE FROM docs WHERE id = ?');
+        this.stmt.deleteDocEntities = db.prepare('DELETE FROM doc_entities WHERE doc_id = ?');
+        this.stmt.unlinkDocEntity = db.prepare(
+            'DELETE FROM doc_entities WHERE doc_id = ? AND entity_id = ?'
+        );
+        this.stmt.entityDocs = db.prepare(
+            'SELECT d.id AS id, d.doc_id AS docId, d.field AS field ' +
+            'FROM docs d JOIN doc_entities de ON de.doc_id = d.id WHERE de.entity_id = ?'
+        );
+        this.stmt.docEntityCount = db.prepare(
+            'SELECT COUNT(*) AS n FROM doc_entities WHERE doc_id = ?'
+        );
+        this.stmt.decDf = db.prepare('UPDATE df SET n = n - 1 WHERE token_id = ?');
+        this.stmt.incDf = db.prepare(
+            'INSERT INTO df (token_id, n) VALUES (?, 1) ' +
+            'ON CONFLICT(token_id) DO UPDATE SET n = n + 1'
+        );
+        this.stmt.dropDf = db.prepare('DELETE FROM df WHERE token_id = ? AND n <= 0');
+        this.stmt.docLen = db.prepare('SELECT len FROM docs WHERE id = ?');
+        this.stmt.allDocIds = db.prepare('SELECT COALESCE(MAX(id), -1) + 1 AS next FROM docs');
+        this.stmt.sumLen = db.prepare('SELECT COALESCE(SUM(len), 0) AS total FROM docs');
+        this.stmt.deCount = db.prepare('SELECT COUNT(*) AS n FROM doc_entities');
     }
 
     _loadStats() {
@@ -173,6 +202,7 @@ export class SqliteIndex {
     }
 
     _tokenId(token) {
+        if (!this._tokenIds) this._tokenIds = new Map();
         const cached = this._tokenIds.get(token);
         if (cached !== undefined) return cached;
         try {
@@ -193,12 +223,22 @@ export class SqliteIndex {
     }
 
     _entityId(name) {
+        if (!this._entityIds) this._entityIds = new Map();
         const cached = this._entityIds.get(name);
         if (cached !== undefined) return cached;
-        const row = this.stmt.addEntity.run(name);
-        const id = Number(row.lastInsertRowid);
-        this._entityIds.set(name, id);
-        return id;
+        try {
+            const row = this.stmt.addEntity.run(name);
+            const id = Number(row.lastInsertRowid);
+            this._entityIds.set(name, id);
+            return id;
+        } catch (error) {
+            const found = this.stmt.findEntity.get(name);
+            if (found) {
+                this._entityIds.set(name, found.id);
+                return found.id;
+            }
+            throw error;
+        }
     }
 
     /** Start a fresh build: clears every row, then expects addDocument(). */
@@ -345,6 +385,107 @@ export class SqliteIndex {
     /** All indexed documents (used by the dedup similarity path). */
     allDocuments() {
         return this.stmt.allDocs.all();
+    }
+
+    /**
+     * Replace or create one document, keeping df and the aggregates in step.
+     * This is the incremental path used after a single write to memory.jsonl:
+     * only the documents that write touched are re-tokenized.
+     * @param {object} doc
+     * @param {string} doc.docId
+     * @param {string} doc.entityName
+     * @param {string} doc.field
+     * @param {Set<string>} doc.tokens
+     * @param {string[]} [doc.boldTokens]
+     */
+    upsertDocument({ docId, entityName, field, tokens, boldTokens }) {
+        const entityId = this._entityId(entityName);
+        const existing = this.stmt.findDoc.get(docId);
+
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            let docIdNum;
+            if (existing) {
+                docIdNum = existing.id;
+                for (const row of this.stmt.tokensOfDoc.all(docIdNum)) {
+                    this.stmt.decDf.run(row.token_id);
+                    this.stmt.dropDf.run(row.token_id);
+                }
+                this.stmt.deletePostingsFor.run(docIdNum);
+                this.stmt.deleteBoldFor.run(docIdNum);
+                this.stmt.updateDoc.run(entityName, field, tokens.size, docIdNum);
+            } else {
+                docIdNum = this.stmt.allDocIds.get().next;
+                this.stmt.insertDoc.run(docIdNum, docId, entityName, field, tokens.size);
+            }
+            this.stmt.insertDocEntity.run(docIdNum, entityId);
+            for (const token of tokens) {
+                const tokenId = this._tokenId(token);
+                this.stmt.insertPosting.run(tokenId, docIdNum);
+                this.stmt.incDf.run(tokenId);
+            }
+            for (const token of boldTokens || []) {
+                this.stmt.insertBold.run(docIdNum, this._tokenId(token));
+            }
+            this.db.exec('COMMIT');
+        } catch (error) {
+            this.db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+
+    /**
+     * Drop an entity and every document only it referenced.
+     * A document shared with another entity survives: only the link is removed,
+     * which keeps a shared observation searchable for the entities that remain.
+     * @param {string} entityName
+     */
+    removeEntity(entityName) {
+        const found = this.stmt.findEntity.get(entityName);
+        if (!found) return;
+
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            for (const doc of this.stmt.entityDocs.all(found.id)) {
+                this.stmt.unlinkDocEntity.run(doc.id, found.id);
+                const left = this.stmt.docEntityCount.get(doc.id);
+                if (left && left.n > 0) continue;
+
+                for (const row of this.stmt.tokensOfDoc.all(doc.id)) {
+                    this.stmt.decDf.run(row.token_id);
+                    this.stmt.dropDf.run(row.token_id);
+                }
+                this.stmt.deletePostingsFor.run(doc.id);
+                this.stmt.deleteBoldFor.run(doc.id);
+                this.stmt.deleteDocEntities.run(doc.id);
+                this.stmt.deleteDoc.run(doc.id);
+            }
+            this.db.exec('COMMIT');
+        } catch (error) {
+            this.db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+
+    /**
+     * Recompute the aggregates and record the fingerprint after an incremental edit.
+     * totalDocs counts entity references, not distinct documents, because that is
+     * what the heap index counts when an observation is shared.
+     * @param {string} fingerprint
+     */
+    refreshStats(fingerprint) {
+        const refs = this.stmt.deCount.get();
+        const total = this.stmt.sumLen.get();
+        const n = refs ? refs.n : 0;
+        const avg = n > 0 ? (total ? total.total : 0) / n : 1;
+        this.stmt.setMeta.run('totalDocs', String(n));
+        this.stmt.setMeta.run('avgDocLength', String(avg));
+        this.stmt.setMeta.run('fingerprint', fingerprint);
+        this._stats = {
+            totalDocs: n,
+            avgDocLength: avg,
+            entityCount: this.stmt.entityCount.get().n || 0
+        };
     }
 
     getStats() {
