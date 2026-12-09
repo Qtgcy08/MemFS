@@ -5,7 +5,11 @@
  * 
  * BM25 (Best Matching 25) is a ranking function used in information retrieval
  * Formula: score = Σ IDF(qi) × (f(qi,D) × (k1+1)) / (f(qi,D) + k1 × (1-b + b×|D|/avgdl))
+ *
+ * The formula and the k1/b constants live in sqliteIndex.js, so the in-memory
+ * path and the SQL path cannot diverge.
  */
+import { bm25Score } from './sqliteIndex.js';
 
 /**
  * Generate n-gram tokens from a string
@@ -102,14 +106,6 @@ function extractBoldTokens(text) {
     }
     return tokens.filter(Boolean);
 }
-
-/**
- * BM25 standard parameters
- * k1: term frequency saturation parameter (typical value: 1.2-2.0)
- * b: document length normalization parameter (typical value: 0.75)
- */
-const BM25_K1 = 1.2;  // Reduced from 1.5 - less sensitive to term frequency
-const BM25_B = 0.5;   // Reduced from 0.75 - reduce length normalization impact
 
 /**
  * BM25 implementation that handles n-grams directly
@@ -219,6 +215,146 @@ export class NaturalTfIdfSearcher {
     }
 
     /**
+     * Build the same index into SQLite instead of the heap.
+     *
+     * The traversal order and the tokenization are identical to buildIndex() -
+     * both call the same three helpers - so a document lands with the same docId,
+     * the same token set and the same length in either target.
+     *
+     * @param {import('./sqliteIndex.js').SqliteIndex} sqlite
+     * @param {Array} entities
+     * @param {Array} observations
+     * @param {string} fingerprint
+     */
+    buildIndexToSql(sqlite, entities, observations, fingerprint) {
+        const obsContentMap = new Map();
+        observations.forEach(obs => obsContentMap.set(obs.id, obs.content));
+
+        const add = (content, entityName, field, observationId = null, extraTokens = []) => {
+            const docId = field === 'observation'
+                ? 'obs:' + observationId
+                : 'entity:' + entityName + ':' + field;
+            const boldTokens = extractBoldTokens(content);
+            const cleanContent = content.replace(/\*\*[^*]+\*\*/g, '');
+            const tokens = new Set([
+                ...tokenizeForIndex(cleanContent), ...extraTokens, ...boldTokens
+            ]);
+            sqlite.addDocument({ docId, entityName, field, tokens, boldTokens });
+        };
+
+        sqlite.beginBuild();
+        try {
+            entities.forEach(e => add(e.name, e.name, 'name'));
+            entities.forEach(e => {
+                if (!e.entityType) return;
+                add(e.entityType, e.name, 'entityType', null, tokenizeEntityTypePath(e.entityType));
+            });
+            entities.forEach(e => {
+                if (e.definition) add(e.definition, e.name, 'definition');
+            });
+            entities.forEach(e => {
+                if (e.definitionSource) add(e.definitionSource, e.name, 'definitionSource');
+            });
+            entities.forEach(e => {
+                (e.observationIds || []).forEach(obsId => {
+                    const content = obsContentMap.get(obsId);
+                    if (content) add(content, e.name, 'observation', obsId);
+                });
+            });
+            sqlite.commitBuild(fingerprint);
+        } catch (error) {
+            sqlite.abortBuild();
+            throw error;
+        }
+
+        const stats = sqlite.getStats();
+        this.totalDocs = stats.totalDocs;
+        this.avgDocLength = stats.avgDocLength;
+        this.indexBuilt = true;
+    }
+
+    /**
+     * Serve searches from SQLite instead of the heap.
+     * Only the storage of the postings moves; the scoring maths does not.
+     * @param {import('./sqliteIndex.js').SqliteIndex} sqlite
+     */
+    attachSql(sqlite) {
+        this.sql = sqlite;
+        const stats = sqlite.getStats();
+        this.totalDocs = stats.totalDocs;
+        this.avgDocLength = stats.avgDocLength;
+        this.indexBuilt = true;
+    }
+
+    /**
+     * Search path over SQLite: candidate documents come from the postings
+     * table instead of from a full scan of every entity.
+     * @param {Set<string>} queryTokens
+     * @param {number} topK
+     * @param {number[]} [tokenPenalties]
+     */
+    _searchSql(queryTokens, topK, tokenPenalties) {
+        const rows = this.sql.lookup(queryTokens);
+        const tokenList = Array.from(queryTokens);
+        const hasPenalties = tokenPenalties && tokenPenalties.length > 0;
+        const avgdl = this.avgDocLength;
+        const N = this.totalDocs;
+
+        // Group by document first: a document's tokens are summed before the
+        // "did this field match at all" test, exactly as the heap path does.
+        const perDoc = new Map();
+        for (const row of rows) {
+            const position = tokenList.indexOf(row.token);
+            const penalty = hasPenalties && position >= 0 && tokenPenalties[position] !== undefined
+                ? tokenPenalties[position]
+                : 1.0;
+            const score = bm25Score({
+                f: 1, df: row.df, len: row.len, avgdl, N, bold: row.bold
+            }) * penalty;
+            // Keyed by entity too: a shared observation belongs to every entity
+            // that references it, and each of them scores it separately.
+            const key = row.entityName + '\u0000' + row.docId;
+            let doc = perDoc.get(key);
+            if (!doc) {
+                doc = { entityName: row.entityName, field: row.field, score: 0 };
+                perDoc.set(key, doc);
+            }
+            doc.score += score;
+        }
+
+        const entityScores = new Map();
+        for (const doc of perDoc.values()) {
+            if (doc.score <= 0) continue;
+            const weight = this.options.fieldWeights[doc.field] || 1.0;
+            const weighted = doc.score * weight;
+            let entry = entityScores.get(doc.entityName);
+            if (!entry) {
+                entry = { entityName: doc.entityName, totalScore: 0, fieldScores: new Map() };
+                entityScores.set(doc.entityName, entry);
+            }
+            entry.totalScore += weighted;
+            const field = entry.fieldScores.get(doc.field) || { field: doc.field, score: 0 };
+            field.score += weighted;
+            entry.fieldScores.set(doc.field, field);
+        }
+
+        const maxScore = Math.max(
+            ...Array.from(entityScores.values()).map(e => e.totalScore),
+            0.001
+        );
+
+        return Array.from(entityScores.values())
+            .map(entry => ({
+                entityName: entry.entityName,
+                score: entry.totalScore,
+                normalizedScore: entry.totalScore / maxScore,
+                matchedFields: Array.from(entry.fieldScores.values())
+            }))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, topK);
+    }
+
+    /**
       * Add a document to the index
       */
     _addDocument(content, entityName, field, original, observationId = null, extraTokens = []) {
@@ -282,26 +418,16 @@ export class NaturalTfIdfSearcher {
             return 0;
         }
 
-        // Term frequency: count of token in this document
-        const f = doc.tokens.has(token) ? 1 : 0;
-
-        // Document frequency: number of documents containing token
-        const df = this.docFrequency.get(token) || 1;
-
-        // IDF: log((N - df + 0.5) / (df + 0.5))
-        const idf = Math.log((this.totalDocs - df + 0.5) / (df + 0.5));
-
-        // Document length
-        const docLength = this.docLengths.get(docId) || 1;
-
-        // BM25 scoring with saturation and length normalization
-        const numerator = f * (BM25_K1 + 1);
-        const denominator = f + BM25_K1 * (1 - BM25_B + (BM25_B * docLength / this.avgDocLength));
-
-        // 1.5x boost for **XX** bold tokens
-        const boost = this.boldDocTokens.get(docId)?.has(token) ? 1.5 : 1.0;
-
-        return idf * (numerator / denominator) * boost;
+        // The formula itself lives in sqliteIndex.js so the SQL path and this
+        // path score identically; only the inputs are gathered here.
+        return bm25Score({
+            f: doc.tokens.has(token) ? 1 : 0,
+            df: this.docFrequency.get(token) || 1,
+            len: this.docLengths.get(docId) || 1,
+            avgdl: this.avgDocLength,
+            N: this.totalDocs,
+            bold: this.boldDocTokens.get(docId)?.has(token) || false
+        });
     }
 
     /**
@@ -369,6 +495,12 @@ export class NaturalTfIdfSearcher {
 
         if (queryTokens.size === 0) {
             return [];
+        }
+
+        // SQLite-backed index: candidates come from the postings table instead of
+        // a full scan of every entity. Scores are produced by the same formula.
+        if (this.sql) {
+            return this._searchSql(queryTokens, topK, tokenPenalties);
         }
 
         // Calculate scores for each entity
