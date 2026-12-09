@@ -296,15 +296,21 @@ export class NaturalTfIdfSearcher {
             sqlite.upsertDocument({ docId, entityName: entity.name, field, tokens, boldTokens });
         };
 
-        add(entity.name, 'name');
-        if (entity.entityType) {
-            add(entity.entityType, 'entityType', null, tokenizeEntityTypePath(entity.entityType));
-        }
-        if (entity.definition) add(entity.definition, 'definition');
-        if (entity.definitionSource) add(entity.definitionSource, 'definitionSource');
-        for (const obsId of entity.observationIds || []) {
-            const content = obsContentMap.get(obsId);
-            if (content) add(content, 'observation', obsId);
+        sqlite.beginBatch();
+        try {
+            add(entity.name, 'name');
+            if (entity.entityType) {
+                add(entity.entityType, 'entityType', null, tokenizeEntityTypePath(entity.entityType));
+            }
+            if (entity.definition) add(entity.definition, 'definition');
+            if (entity.definitionSource) add(entity.definitionSource, 'definitionSource');
+            for (const obsId of entity.observationIds || []) {
+                const content = obsContentMap.get(obsId);
+                if (content) add(content, 'observation', obsId);
+            }
+            sqlite.endBatch();
+        } catch (error) {
+            sqlite.abortBatch(error);
         }
     }
 

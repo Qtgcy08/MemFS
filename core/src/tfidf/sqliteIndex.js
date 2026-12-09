@@ -16,7 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 
 /** Bumped whenever the schema changes; a mismatch forces a full rebuild. */
-export const INDEX_SCHEMA_VERSION = '2';
+export const INDEX_SCHEMA_VERSION = '3';
 
 /**
  * BM25 parameters. These are the values the in-memory searcher has always used;
@@ -38,7 +38,8 @@ const SCHEMA = [
     'CREATE TABLE IF NOT EXISTS df (token_id INTEGER PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;',
     'CREATE TABLE IF NOT EXISTS bold (doc_id INTEGER NOT NULL, ' +
         'token_id INTEGER NOT NULL, PRIMARY KEY (doc_id, token_id)) WITHOUT ROWID;',
-    'CREATE INDEX IF NOT EXISTS idx_de_entity ON doc_entities(entity_id);'
+    'CREATE INDEX IF NOT EXISTS idx_de_entity ON doc_entities(entity_id);',
+    'CREATE INDEX IF NOT EXISTS idx_postings_doc ON postings(doc_id);'
 ].join('\n');
 
 /**
@@ -87,6 +88,7 @@ export class SqliteIndex {
         this.db = null;
         this.stmt = {};
         this._stats = { totalDocs: 0, avgDocLength: 1, entityCount: 0 };
+        this._batchDepth = 0;
         this._pendingDf = null;
         this._pending = null;
         this._seenDocs = null;
@@ -406,7 +408,8 @@ export class SqliteIndex {
         const entityId = this._entityId(entityName);
         const existing = this.stmt.findDoc.get(docId);
 
-        this.db.exec('BEGIN IMMEDIATE');
+        const ownTx = this._batchDepth === 0;
+        if (ownTx) this.db.exec('BEGIN IMMEDIATE');
         try {
             let docIdNum;
             if (existing) {
@@ -427,10 +430,12 @@ export class SqliteIndex {
             for (const token of boldTokens || []) {
                 this.stmt.insertBold.run(docIdNum, this._tokenId(token));
             }
-            this.db.exec('COMMIT');
-        this._refreshAggregates();
+            if (ownTx) {
+                this.db.exec('COMMIT');
+                this._refreshAggregates();
+            }
         } catch (error) {
-            this.db.exec('ROLLBACK');
+            if (ownTx) this.db.exec('ROLLBACK');
             throw error;
         }
     }
@@ -445,7 +450,8 @@ export class SqliteIndex {
         const found = this.stmt.findEntity.get(entityName);
         if (!found) return;
 
-        this.db.exec('BEGIN IMMEDIATE');
+        const ownTx = this._batchDepth === 0;
+        if (ownTx) this.db.exec('BEGIN IMMEDIATE');
         try {
             for (const doc of this.stmt.entityDocs.all(found.id)) {
                 this.stmt.unlinkDocEntity.run(doc.id, found.id);
@@ -458,10 +464,12 @@ export class SqliteIndex {
                 this.stmt.deleteDocEntities.run(doc.id);
                 this.stmt.deleteDoc.run(doc.id);
             }
-            this.db.exec('COMMIT');
-        this._refreshAggregates();
+            if (ownTx) {
+                this.db.exec('COMMIT');
+                this._refreshAggregates();
+            }
         } catch (error) {
-            this.db.exec('ROLLBACK');
+            if (ownTx) this.db.exec('ROLLBACK');
             throw error;
         }
     }
@@ -502,6 +510,28 @@ export class SqliteIndex {
         this.stmt.setMeta.run('avgDocLength', String(this._stats.avgDocLength));
     }
 
+    /**
+     * Group many document writes into one transaction.
+     * A single entity spans 1 + 4 + N observations, and each separate transaction
+     * pays an fsync plus a full aggregate recompute - measured at ~20 of each for
+     * one entity, which is where the incremental rebuild's seconds went.
+     */
+    beginBatch() {
+        if (this._batchDepth === 0) this.db.exec('BEGIN IMMEDIATE');
+        this._batchDepth += 1;
+    }
+    endBatch() {
+        this._batchDepth -= 1;
+        if (this._batchDepth === 0) {
+            this.db.exec('COMMIT');
+            this._refreshAggregates();
+        }
+    }
+    abortBatch(error) {
+        this._batchDepth = 0;
+        try { this.db.exec('ROLLBACK'); } catch { /* nothing to roll back */ }
+        throw error;
+    }
     getStats() {
         return { ...this._stats };
     }
