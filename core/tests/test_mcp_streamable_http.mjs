@@ -32,7 +32,7 @@ async function startServer(mode) {
     await fs.mkdir(memoryDir, { recursive: true });
     portSeq++;
     const port = 20000 + ((portSeq * 97) % 20000);
-    const child = spawn('node', [path.join(__dirname, 'index.js'),
+    const child = spawn('node', [path.join(__dirname, '..', 'index.js'),
         '--mode', mode, '--port', String(port), '--token', TOKEN], {
         env: { ...process.env, MEMORY_DIR: memoryDir },
         stdio: ['ignore', 'pipe', 'pipe']

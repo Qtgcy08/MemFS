@@ -14,7 +14,7 @@
  * 4. 混合检索刻意保留零命中观察（相关性判断交给模型，不是 bug）
  */
 
-import { createMCPClient } from './mcp-client.js';
+import { createMCPClient } from '../mcp-client.js';
 import path from 'path';
 import { promises as fs } from 'fs';
 import { fileURLToPath } from 'url';

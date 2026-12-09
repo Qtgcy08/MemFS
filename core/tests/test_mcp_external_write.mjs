@@ -8,8 +8,8 @@
  * 修复后 loadGraph 以文件 mtime/size/存在性为准校验缓存，外部写入立即
  * 触发 reload，且搜索索引同步失效重建。
  */
-import { KnowledgeGraphManager } from './index.js';
-import { SearchIntegrator } from './src/tfidf/searchIntegrator.js';
+import { KnowledgeGraphManager } from '../index.js';
+import { SearchIntegrator } from '../src/tfidf/searchIntegrator.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';

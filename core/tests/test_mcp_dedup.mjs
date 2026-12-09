@@ -10,7 +10,7 @@
  *   关系查重测试通过直接写入 JSONL 绕过
  */
 
-import { createMCPClient } from './mcp-client.js';
+import { createMCPClient } from '../mcp-client.js';
 import path from 'path';
 import { promises as fs } from 'fs';
 import { fileURLToPath } from 'url';

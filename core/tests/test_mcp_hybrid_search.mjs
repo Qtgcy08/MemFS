@@ -4,7 +4,7 @@
  * 通过 MCP 协议测试混合搜索功能，发现实际使用时的问题
  */
 
-import { createMCPClient } from './mcp-client.js';
+import { createMCPClient } from '../mcp-client.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 

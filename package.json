@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node core/index.js",
-    "test": "node core/test_mcp_full.mjs"
+    "test": "node core/tests/test_mcp_full.mjs"
   },
   "keywords": [
     "knowledge-graph",

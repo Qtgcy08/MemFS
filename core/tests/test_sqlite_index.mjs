@@ -9,8 +9,8 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { NaturalTfIdfSearcher } from './src/tfidf/bm25Search.js';
-import { SqliteIndex, bm25Score, INDEX_SCHEMA_VERSION } from './src/tfidf/sqliteIndex.js';
+import { NaturalTfIdfSearcher } from '../src/tfidf/bm25Search.js';
+import { SqliteIndex, bm25Score, INDEX_SCHEMA_VERSION } from '../src/tfidf/sqliteIndex.js';
 
 const FIELD_WEIGHTS = {
     name: 5.0, entityType: 2.5, definition: 2.5, definitionSource: 1.5, observation: 1.0

@@ -89,36 +89,36 @@ return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 
 ```bash
 # Full suite (29 tests, skips SSE by default)
-MEMORY_DIR=core/test_cache node core/test_mcp_full.mjs
+MEMORY_DIR=core/test_cache node core/tests/test_mcp_full.mjs
 
 # SSE tests (opt-in)
-TEST_SSE=true MEMORY_DIR=core/test_cache node core/test_mcp_full.mjs
+TEST_SSE=true MEMORY_DIR=core/test_cache node core/tests/test_mcp_full.mjs
 
 # analyzeDuplicates (standalone, no MEMORY_DIR needed)
-node core/test_mcp_dedup.mjs
+node core/tests/test_mcp_dedup.mjs
 
 # Hybrid search
-MEMORY_DIR=core/test_cache node core/test_mcp_hybrid_search.mjs
+MEMORY_DIR=core/test_cache node core/tests/test_mcp_hybrid_search.mjs
 
 # legacyGrep observation visibility (standalone, self-contained fixture)
 # Guards: head-slice regression — appended observations must be matchable, and
 # the per-call maxObservationsPerEntity must be honored on the traditional path
-node core/test_mcp_legacy_grep.mjs
+node core/tests/test_mcp_legacy_grep.mjs
 
 # Streamable HTTP / coexistence (spawns real servers: --mode both/http/sse)
-node core/test_mcp_streamable_http.mjs
+node core/tests/test_mcp_streamable_http.mjs
 
 # External write awareness (multi-instance shared JSONL, mtime-based reload)
-node core/test_mcp_external_write.mjs
+node core/tests/test_mcp_external_write.mjs
 
 # Git sync scenarios (standalone)
-node core/test_gitsync.mjs
+node core/tests/test_gitsync.mjs
 
 # Coalesced index rebuild (standalone, no MEMORY_DIR needed)
 # Guards: N writes in one tool call -> 1 rebuild; a write during a build must not
 # let the stale build mark the index ready; concurrent ensureIndex() shares one
 # build; updateObservation pays a single save/commit per batch
-node core/test_index_rebuild_coalesce.mjs
+node core/tests/test_index_rebuild_coalesce.mjs
 
 # Fast syntax check
 node --check core/index.js

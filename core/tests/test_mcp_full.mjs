@@ -3,7 +3,7 @@
  * MCP 完整功能测试
  */
 
-import { createMCPClient } from './mcp-client.js';
+import { createMCPClient } from '../mcp-client.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
@@ -253,7 +253,7 @@ async function test() {
         // ============================================================
         section('Concurrency 测试 (并发安全)');
 
-        const { KnowledgeGraphManager } = await import('./index.js');
+        const { KnowledgeGraphManager } = await import('../index.js');
         const { promises: fs } = await import('fs');
         const concFile = path.join(memoryDir, 'concurrency_test.jsonl');
         try { await fs.unlink(concFile); } catch {}
@@ -299,7 +299,7 @@ async function test() {
             const ssePort = 19520 + (timestamp % 10000);
 
             // 启动 SSE 服务器
-            const sseServer = spawn('node', [path.join(__dirname, 'index.js'), '--mode', 'sse', '--port', String(ssePort), '--token', 'test-token'], {
+            const sseServer = spawn('node', [path.join(__dirname, '..', 'index.js'), '--mode', 'sse', '--port', String(ssePort), '--token', 'test-token'], {
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: { ...process.env, MEMORY_DIR: memoryDir }
             });

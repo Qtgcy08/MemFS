@@ -234,10 +234,10 @@ export class NaturalTfIdfSearcher {
             const docId = field === 'observation'
                 ? 'obs:' + observationId
                 : 'entity:' + entityName + ':' + field;
-            const boldTokens = extractBoldTokens(content);
+            const boldTokens = extractBoldTokens(content).map((t) => t.toLowerCase());
             const cleanContent = content.replace(/\*\*[^*]+\*\*/g, '');
             const tokens = new Set([
-                ...tokenizeForIndex(cleanContent), ...extraTokens, ...boldTokens
+                ...tokenizeForIndex(cleanContent.toLowerCase()), ...extraTokens, ...boldTokens
             ]);
             sqlite.addDocument({ docId, entityName, field, tokens, boldTokens });
         };
@@ -288,10 +288,10 @@ export class NaturalTfIdfSearcher {
             const docId = field === 'observation'
                 ? 'obs:' + observationId
                 : 'entity:' + entity.name + ':' + field;
-            const boldTokens = extractBoldTokens(content);
+            const boldTokens = extractBoldTokens(content).map((t) => t.toLowerCase());
             const cleanContent = content.replace(/\*\*[^*]+\*\*/g, '');
             const tokens = new Set([
-                ...tokenizeForIndex(cleanContent), ...extraTokens, ...boldTokens
+                ...tokenizeForIndex(cleanContent.toLowerCase()), ...extraTokens, ...boldTokens
             ]);
             sqlite.upsertDocument({ docId, entityName: entity.name, field, tokens, boldTokens });
         };
@@ -400,11 +400,11 @@ export class NaturalTfIdfSearcher {
         const index = this.indexToDocId.length;
 
         // Extract **XX** bold markers before n-gram tokenization
-        const boldTokens = extractBoldTokens(content);
+        const boldTokens = extractBoldTokens(content).map((t) => t.toLowerCase());
         const cleanContent = content.replace(/\*\*[^*]+\*\*/g, '');
 
         // Generate n-gram tokens + extra tokens (e.g. entityType path nodes) + bold atomic tokens
-        const tokens = new Set([...tokenizeForIndex(cleanContent), ...extraTokens, ...boldTokens]);
+        const tokens = new Set([...tokenizeForIndex(cleanContent.toLowerCase()), ...extraTokens, ...boldTokens]);
 
         // Store bold tokens for scoring boost
         if (boldTokens.length > 0) {

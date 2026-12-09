@@ -54,7 +54,7 @@ async function runScenario(scenario) {
         ...scenario.env
     };
 
-    const server = spawn('node', ['index.js'], {
+    const server = spawn('node', [path.join(__dirname, '..', 'index.js')], {
         cwd: __dirname,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: serverEnv

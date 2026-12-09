@@ -14,8 +14,8 @@
  * 4. 写入不停歇时重建仍会兜底执行（MAX_DELAY 防饿）
  * 5. updateObservation 批处理只落盘一次（一次 load / 一次 save / 一次 commit）
  */
-import { KnowledgeGraphManager } from './index.js';
-import { SearchIntegrator } from './src/tfidf/searchIntegrator.js';
+import { KnowledgeGraphManager } from '../index.js';
+import { SearchIntegrator } from '../src/tfidf/searchIntegrator.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
