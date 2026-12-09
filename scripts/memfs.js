@@ -201,6 +201,55 @@ function schemaType(prop) {
     return 'string';
 }
 
+// 把 schema 渲染成人类可读的参数表——模型不需要看 JSON Schema 原文
+function typeText(prop) {
+    if (!prop) return 'string';
+    if (prop.const !== undefined) return JSON.stringify(prop.const);
+    if (Array.isArray(prop.enum)) return prop.enum.map((x) => JSON.stringify(x)).join(' | ');
+    const t = schemaType(prop);
+    if (t === 'array' && prop.items) {
+        if (prop.items.oneOf) return 'object[]';
+        return typeText(prop.items) + '[]';
+    }
+    return t;
+}
+
+function clip(text, max) {
+    const one = String(text || '').replace(/\s+/g, ' ').trim();
+    return one.length > max ? one.slice(0, max) + '…' : one;
+}
+
+function renderParams(schema, indent, required) {
+    const lines = [];
+    const props = (schema && schema.properties) || {};
+    const req = required || (schema && schema.required) || [];
+    for (const [k, v] of Object.entries(props)) {
+        const mark = req.includes(k) ? ' (必填)' : '';
+        const desc = v.description ? '  — ' + clip(v.description, 70) : '';
+        lines.push(indent + '--' + k + ' <' + typeText(v) + '>' + mark + desc);
+        if (schemaType(v) === 'array' && v.items) {
+            if (Array.isArray(v.items.oneOf)) {
+                v.items.oneOf.forEach((alt, i) => {
+                    lines.push(indent + '  变体 ' + (i + 1) + ':');
+                    lines.push(...renderParams(alt, indent + '    ', alt.required || []));
+                });
+            } else if (v.items.type === 'object') {
+                lines.push(indent + '  每个元素:');
+                lines.push(...renderParams(v.items, indent + '    ', v.items.required || []));
+            }
+        }
+    }
+    return lines;
+}
+
+function renderTool(t, full = false) {
+    const desc = t.description ? (full ? t.description : clip(t.description, 100)) : '';
+    const lines = [t.name + (desc ? '  — ' + desc : '')];
+    const params = renderParams(t.inputSchema, '  ');
+    lines.push(...(params.length ? params : ['  （无参数）']));
+    return lines.join('\n');
+}
+
 function coerce(value, prop) {
     switch (schemaType(prop)) {
         case 'array':
@@ -284,8 +333,7 @@ function usage() {
         '用法:',
         '  node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]',
         '  node scripts/memfs.js <工具名> --json <file|@file|->',
-        '  node scripts/memfs.js --list',
-        '  node scripts/memfs.js --help-tool <工具名>',
+        '  node scripts/memfs.js --list [工具名]        (--list-json 给原始 JSON)',
         '  node scripts/memfs.js --help',
         '',
         '示例:',
@@ -299,8 +347,8 @@ function usage() {
         '  --json <spec>  整个参数对象从文件/@文件/stdin 读，命令行上不出现引号',
         '  --pretty       默认输出为单行紧凑 JSON，加此项换回缩进',
         '  --raw          输出完整 MCP 响应（默认只输出工具结果）',
-        '  --list         列出工具与服务端 schema 里的参数',
-        '  --help-tool    打印某个工具的 inputSchema 原文',
+        '  --list [工具]   列出工具与参数（可读文本）；带工具名则只列该工具，描述不截断',
+        '  --list-json     同一份内容的原始 JSON（带工具名则只给该工具）',
         '',
         '参数类型由服务端 tools/list schema 推断：数组、数字、布尔都会自动转换。',
         '启动参数来自 settings/memfs_args.jsonc；首次使用请读 reference/INIT.md。'
@@ -386,36 +434,25 @@ async function main() {
         const tools = await client.listTools();
         const byName = new Map(tools.map((t) => [t.name, t]));
 
-        if (argvRest.includes('--list')) {
-            // howWork 由 CLI 本地读 SKILL.md 提供，不走 MCP，故不列出。
-            const view = tools.filter((t) => t.name !== 'howWork').map((t) => ({
-                name: t.name,
-                description: t.description,
-                params: Object.entries((t.inputSchema && t.inputSchema.properties) || {})
-                    .map(([k, v]) => ({
-                        name: k,
-                        type: schemaType(v),
-                        required: ((t.inputSchema && t.inputSchema.required) || []).includes(k),
-                        description: v.description || null
-                    }))
-            }));
-            console.log(JSON.stringify(view, null, 2));
-            return;
-        }
-
-        // --help <tool>：直接打服务端的 schema，不靠本地抄写
-        const helpIdx = argvRest.indexOf('--help-tool');
-        if (helpIdx !== -1 && argvRest[helpIdx + 1]) {
-            const t = byName.get(argvRest[helpIdx + 1]);
-            if (!t) {
-                console.error('没有这个工具: ' + argvRest[helpIdx + 1]);
+        // --list [工具]：全部或单个工具的用法。--list-json 给同一份内容的原始 JSON。
+        // howWork 由 CLI 本地读 SKILL.md 提供，不走 MCP，故不列出。
+        const listKey = argvRest.includes('--list-json') ? '--list-json'
+            : argvRest.includes('--list') ? '--list' : null;
+        if (listKey) {
+            const listIdx = argvRest.indexOf(listKey);
+            const next = argvRest[listIdx + 1];
+            const want = next && !next.startsWith('--') ? next : null;
+            const visible = tools.filter((t) => t.name !== 'howWork');
+            const picked = want ? visible.filter((t) => t.name === want) : visible;
+            if (want && !picked.length) {
+                console.error('没有这个工具: ' + want);
                 process.exit(2);
             }
-            console.log(JSON.stringify({
-                name: t.name,
-                description: t.description,
-                inputSchema: t.inputSchema
-            }, null, 2));
+            if (listKey === '--list-json') {
+                console.log(JSON.stringify(want ? picked[0] : picked, null, 2));
+            } else {
+                console.log(picked.map((t) => renderTool(t, Boolean(want))).join('\n\n'));
+            }
             return;
         }
 

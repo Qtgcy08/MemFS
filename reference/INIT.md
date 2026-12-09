@@ -65,9 +65,14 @@ node scripts/memfs.js readNode --names "IOE理论" | jq ".observations[].content
 
 ```bash
 node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]
-node scripts/memfs.js --list        # 列出所有可用工具及其参数
-node scripts/memfs.js --help
+node scripts/memfs.js --list            # 工具与参数（可读文本，描述截断）
+node scripts/memfs.js --list-json       # 同一份清单的原始 JSON
+node scripts/memfs.js --help            # CLI 自身的 flag
+node scripts/memfs.js --list X          # 单个工具的参数说明（文本，描述不截断）
+node scripts/memfs.js --list-json X     # 该工具的原始 JSON
 ```
+
+**文本版是默认**：模型日常不需要读 schema，`--list` 直接给「参数名 / 类型 / 是否必填 / 一句话说明」。只有真要写解析器或排查 schema 时才用 `--list-json`。
 
 ## 结构化参数怎么传
 
@@ -93,8 +98,8 @@ cat payload.json | node scripts/memfs.js addObservation --json -
 要看某个工具收什么参数，直接问服务端：
 
 ```bash
-node scripts/memfs.js --list                      # 全部工具的入参
-node scripts/memfs.js --help-tool addObservation  # 单个工具的 inputSchema 原文
+node scripts/memfs.js --list                      # 全部工具的入参（文本）
+node scripts/memfs.js --list addObservation       # 单个工具的参数说明（文本）
 ```
 
 参数到工具参数的映射规则：
