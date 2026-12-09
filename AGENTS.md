@@ -25,6 +25,17 @@
 | `searchIntegrator.js` | Routes to hybrid/traditional search, hosts `analyzeDuplicates()` |
 | `dedupWorker.js` | Worker thread module for dedup (parallel compute) |
 
+### Index rebuild scheduling (`searchIntegrator.js`)
+
+`rebuildIndex()` never blocks: it flips `isIndexed` off and re-arms a *trailing*
+timer (`INDEX_REBUILD_IDLE_MS = 500`, capped by `INDEX_REBUILD_MAX_DELAY_MS = 5000`),
+so N writes inside one tool call cost **one** full BM25+Fuse rebuild instead of N.
+`_indexGeneration` is bumped by every mutation: a build that started before a write
+finishes stale and must not set `isIndexed = true` (it re-arms instead).
+`_buildPromise` makes concurrent `ensureIndex()` callers share a single build.
+Correctness never depends on the timer firing — `searchNode()` awaits `ensureIndex()`
+before searching, so a stale index is never served.
+
 ## CLI Args (args > env)
 
 | Arg | Env fallback | Description |
@@ -37,7 +48,7 @@
 | `--port <n>` | — | SSE port (default 3100) |
 | `--token <str>` | — | SSE auth token |
 | `--duplicates` | — | Enable analyzeDuplicates tool (optional) |
-| `--autogc <N>` | — | Auto `git gc --auto` every N commits (default 20) |
+| `--autogc <N>` | — | Check `git gc --auto` every N commits (default: off; bare `--autogc` uses 20) |
 
 ## Model
 
@@ -57,9 +68,10 @@ File lock via `fs.mkdir` atomicity (`.memory.lock/` + `info` PID file). Cross-pr
 
 ## gitSync
 
-`gitSync` is a module-level object (not a class), created at `index.js:114`.
-- `gcThreshold: 0`, `gcCounter: 0` — fire-and-forget async `git gc --auto` counter
-- Auto-gc does not block the mutation pipeline; `execFile('git', ['gc', '--auto'])` is not awaited
+`gitSync` is a module-level object (not a class), created at `index.js:137`.
+- `gcThreshold: 0`, `gcCounter: 0`, `gcRunning: false` — fire-and-forget `git gc --auto` counter
+- The commit counter is only a check cadence: git packs on loose objects, not on commits; `runGc()` calls `git -c gc.auto=1000 gc --auto` and logs the loose count before/after, so the threshold travels with the code
+- Auto-gc does not block the mutation pipeline; `execFileSafe(...)` is not awaited
 
 ## Code Conventions
 
@@ -102,6 +114,12 @@ node test_mcp_external_write.mjs
 # Git sync scenarios (standalone)
 node test_gitsync.mjs
 
+# Coalesced index rebuild (standalone, no MEMORY_DIR needed)
+# Guards: N writes in one tool call -> 1 rebuild; a write during a build must not
+# let the stale build mark the index ready; concurrent ensureIndex() shares one
+# build; updateObservation pays a single save/commit per batch
+node test_index_rebuild_coalesce.mjs
+
 # Fast syntax check
 node --check index.js
 node --check src/tfidf/bm25Search.js
@@ -116,6 +134,6 @@ Quirks:
 
 ## Branches
 
-- `dev` — stale: 28 commits behind `master`, no unique commits (superseded)
+- `dev` — working branch (was 28 commits behind `master`; fast-forwarded to it, no unique commits lost)
 - `master` — stable releases (v3.8.3, fast-forwarded from origin)
 - `legacy` — v1.3.0 archive

@@ -114,12 +114,33 @@ export async function ensureMemoryFilePath() {
 
 // Git Sync 功能 - 自动提交记忆文件到 git
 // Git Sync feature - auto-commit memory file to git
+
+// execFile throws synchronously when the spawn itself fails (git missing,
+// sandbox denies pipes); route that into the callback so callers can recover.
+function execFileSafe(file, args, options, callback) {
+    try {
+        execFile(file, args, options, callback);
+    } catch (err) {
+        callback(err);
+    }
+}
+
+// Read the loose-object count from `git count-objects -v`; null when absent.
+function countLooseObjects(cwd, callback) {
+    execFileSafe('git', ['count-objects', '-v'], { cwd }, (err, stdout) => {
+        if (err) return callback(err);
+        const match = /^count:\s*(\d+)/m.exec(stdout || '');
+        callback(null, match ? Number(match[1]) : null);
+    });
+}
+
 const gitSync = {
     enabled: false,
     initialized: false,
     memoryDir: null,
     gcThreshold: 0,
     gcCounter: 0,
+    gcRunning: false,
     
     // Check if git sync is enabled
     isEnabled() {
@@ -162,17 +183,46 @@ const gitSync = {
     },
     
     // Run git gc --auto asynchronously (fire-and-forget)
+    // gc --auto exits 0 even when it decides nothing needs packing, so compare
+    // the loose-object count before and after instead of trusting the exit code.
     runGc() {
         if (this.gcThreshold <= 0) return;
         this.gcCounter++;
         if (this.gcCounter < this.gcThreshold) return;
+        if (this.gcRunning) return;
         this.gcCounter = 0;
-        execFile('git', ['gc', '--auto'], { cwd: this.memoryDir }, (err) => {
-            if (err) {
-                this.log('warn', `gc --auto failed: ${err.message}`);
-            } else {
-                this.log('info', 'gc --auto completed');
+        this.gcRunning = true;
+        const done = () => { this.gcRunning = false; };
+        countLooseObjects(this.memoryDir, (beforeErr, before) => {
+            if (beforeErr) {
+                this.log('warn', `gc --auto aborted: count-objects failed: ${beforeErr.message}`);
+                done();
+                return;
             }
+            // gc.autoDetach=false keeps the child alive until the pack finishes,
+            // so the second count is not racing a detached background gc.
+            // -c gc.auto=1000 pins the threshold in the call, so it travels with
+            // the code instead of depending on each memory repo's local config
+            // (the git default is 6700, which would outlast ~2233 commits).
+            execFileSafe('git',
+                ['-c', 'gc.autoDetach=false', '-c', 'gc.auto=1000', 'gc', '--auto'],
+                { cwd: this.memoryDir }, (gcErr) => {
+                    if (gcErr) {
+                        this.log('warn', `gc --auto failed: ${gcErr.message}`);
+                        done();
+                        return;
+                    }
+                    countLooseObjects(this.memoryDir, (afterErr, after) => {
+                        if (afterErr) {
+                            this.log('warn',
+                                `gc --auto ran, count-objects failed: ${afterErr.message}`);
+                        } else {
+                            this.log('info',
+                                `gc --auto checked: loose objects ${before ?? '?'} -> ${after ?? '?'}`);
+                        }
+                        done();
+                    });
+                });
         });
     },
 
@@ -1478,30 +1528,23 @@ export class KnowledgeGraphManager {
             updatedAt: obs.updatedAt || null
         }));
     }
-    async _updateObservationSingle(observationId, newContent) {
-        return this._runExclusive(async () => {
-        const graph = await this.loadGraph();
-        
+    // Apply one observation update to the in-memory graph. Pure mutation: the
+    // caller owns persistence, so a batch pays for one saveGraph instead of N.
+    _applyObservationUpdate(graph, observationId, newContent) {
         const observation = graph.observations.find(o => o.id === observationId);
         if (!observation) {
             throw new Error(`Observation with id ${observationId} not found`);
         }
-        
+
         // Update the observation content - all linked entities will see this change
         observation.content = newContent;
         observation.updatedAt = getCurrentTimestamp();  // Track when observation was updated
-        
+
         // Find all entities that reference this observation
         const linkedEntities = graph.entities
             .filter(e => e.observationIds?.includes(observationId))
             .map(e => e.name);
-        
-        // Set operation context for git commit
-        const contentPreview = newContent.length > 20 ? newContent.substring(0, 17) + '...' : newContent;
-        this._setOperation('updateObservation', String(observationId), contentPreview);
-        
-        await this.saveGraph(graph);
-        
+
         return {
             observationId: observationId,
             oldContent: observation.content,
@@ -1510,8 +1553,24 @@ export class KnowledgeGraphManager {
             updatedAt: formatTimestamp(getCurrentTimestamp())?.value,
             createdAt: formatTimestamp(observation.createdAt)?.value
         };
+    }
+
+    async _updateObservationSingle(observationId, newContent) {
+        return this._runExclusive(async () => {
+        const graph = await this.loadGraph();
+
+        const result = this._applyObservationUpdate(graph, observationId, newContent);
+
+        // Set operation context for git commit
+        const contentPreview = newContent.length > 20 ? newContent.substring(0, 17) + '...' : newContent;
+        this._setOperation('updateObservation', String(observationId), contentPreview);
+
+        await this.saveGraph(graph);
+
+        return result;
         });
     }
+
     async listNode() {
         const graph = await this.loadGraph();
         
@@ -1532,12 +1591,32 @@ export class KnowledgeGraphManager {
     async updateObservation(updates) {
         // Defensive: ensure updates is an array
         const updateArray = Array.isArray(updates) ? updates : [];
-        const results = [];
-        for (const u of updateArray) {
-            const result = await this._updateObservationSingle(u.observationId, u.newContent);
-            results.push(result);
+        if (updateArray.length === 0) return [];
+
+        // A single update keeps the per-item load/save path
+        if (updateArray.length === 1) {
+            const single = updateArray[0];
+            return [await this._updateObservationSingle(single.observationId, single.newContent)];
         }
-        return results;
+
+        // Batch: one load, one save, one commit and one index rebuild for the
+        // whole group instead of one per item. Atomic: a bad id aborts the whole
+        // batch before anything is written.
+        return this._runExclusive(async () => {
+            const graph = await this.loadGraph();
+            const results = [];
+            for (const u of updateArray) {
+                results.push(this._applyObservationUpdate(graph, u.observationId, u.newContent));
+            }
+
+            const firstId = updateArray[0].observationId;
+            const lastId = updateArray[updateArray.length - 1].observationId;
+            this._setOperation('updateObservation',
+                `${updateArray.length} items`, `#${firstId}-${lastId}`);
+
+            await this.saveGraph(graph);
+            return results;
+        });
     }
     async listGraph() {
         return this.loadGraph();
@@ -1880,11 +1959,13 @@ server.registerTool("getConsole", {
         // best effort
     }
 
-    // Easter egg for 洛天依's 11th birthday
+    // Easter eggs: Vsinger birthdays + Ada Lovelace
     if (easterEgg) {
         lines.push('');
         lines.push('🎸 乐正司百曲，绫动万年红 —— 阿绫11周年生日快乐！[v2.4.12]');
         lines.push('🎤 华风夏韵，洛水天依 —— 洛天依14周年生日快乐！[v3.7.12]');
+        lines.push('🎹 商音落键，摩柯蓝 0080FF —— 徵羽摩柯8周年生日快乐！[v3.12.10]');
+        lines.push('🧮 诗人之女，代码之始 —— 阿达·洛芙莱斯211周年诞辰！[v3.12.10]');
     }
     
     return {
@@ -1926,7 +2007,7 @@ server.registerTool("createRelation", {
 // Register add_observations tool
  server.registerTool("addObservation", {
     title: "Add Observation",
-    description: "Add observations to multiple entities. Supports two modes:\n1. Create: provide 'contents' array to create new observations (deduplication applies)\n2. Link: provide 'observationIds' (single ID or array) to link to existing observations\n\nMode selection is determined by which fields are provided (mutually exclusive per item).",
+    description: "Add observations to multiple entities. Each item MUST include mode: 'create' (with entityName + contents) or 'link' (with entityName + observationIds). Mode is a required discriminated field, not inferred from other fields; items without it are rejected.",
     inputSchema: {
         observations: withArrayFallback(z.array(z.discriminatedUnion('mode', [
             z.object({
@@ -2546,7 +2627,8 @@ async function main() {
     console.error(`[Stats] Index size: ${indexSizeStr}`);
     console.error(`[MCP Server] Memory directory: ${memoryDir}`);
     if (gitSync.gcThreshold > 0) {
-        console.error(`[Git] Auto-GC enabled, threshold: ${gitSync.gcThreshold}`);
+        console.error(
+            `[Git] Auto-GC check every ${gitSync.gcThreshold} commits (git packs on gc.auto)`);
     }
 }
 
