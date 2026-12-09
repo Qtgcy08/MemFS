@@ -14,6 +14,7 @@ license: Apache-2.0
 > GitHub: https://github.com/Qtgcy08/MemFS
 
 ---
+**如果你使用 CLI 访问 MemFS，那么入口是'./scripts/cli.js --help'**
 
 ## 零、这份规范的核心原则
 
@@ -31,7 +32,7 @@ license: Apache-2.0
 
 **不在本文里的内容**：`reference/` 目录放的是参考文档——按需查阅，不是每次都要读。
 - `reference/REPO_MAINTENANCE.md`——memory 目录的 git 仓库怎么维护、怎么自己验证
-- `reference/INIT.md`——CLI 用法与首次配置（只在用 `scripts/cli.js` 时需要）
+- `reference/INIT.md`——CLI 首次配置
 
 ---
 

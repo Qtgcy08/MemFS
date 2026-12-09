@@ -1,0 +1,32 @@
+服务核心文件夹 —— 仅开发与 debug 时读写
+
+core/ 是 MemFS 的 MCP 服务端本体：
+  index.js   全部工具的实现（一个文件，约 2600 行）
+  src/       搜索层（BM25 / n-gram / 混合检索）
+  docs/      技术报告与版本记录
+  skills/    随仓库走的 skill（publish-new）
+  exports/   图与记忆的导出产物（不入库）
+
+【日常操作不要读这里】
+  查工具名和参数    node scripts/cli.js --list [工具名]
+  读写记忆          用 MCP 工具，或 node scripts/cli.js <工具名>
+  observation 怎么写  读根目录的 SKILL.md
+  首次配置          reference/INIT.md
+
+  想查一个工具的入参却去翻 index.js，是最常见的绕远路——
+  schema 在那儿，但 --list 会把它整理好直接给你，且不会看漏。
+
+【只有这些情况才该进来】
+  - 要改服务端行为
+  - 要确认某个工具到底怎么实现的
+  - 复现或定位 bug
+  - 跑 core/ 下的测试
+
+【改完至少做这两步】
+  node --check core/index.js
+  MEMORY_DIR=core/test_cache node core/test_mcp_full.mjs
+
+  其余测试命令见 core/AGENTS.md。
+
+数据不放在这里。记忆目录由 MEMORY_DIR 或 --memory-dir 指定，
+core/.memfs 只是测试用的固定样本，不是真实数据。
