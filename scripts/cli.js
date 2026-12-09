@@ -488,6 +488,11 @@ async function main() {
 
         const result = await client.callTool(actualName, toolArgs);
 
+        // 服务端拒绝时（Zod 校验失败），JSON-RPC 这一层并不报错：
+        // 错误文本落在 content 里，isError 为 true。若这里仍然退 0，
+        // `||`、`&&` 和管道都会把一次失败读成成功——所以按 isError 定退出码。
+        if (result && result.isError) process.exitCode = 1;
+
         if (raw) {
             console.log(JSON.stringify(result, null, 2));
         } else {
