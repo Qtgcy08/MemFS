@@ -195,8 +195,7 @@ export class SearchIntegrator {
         }
 
         try {
-            const raw = await fsp.readFile(memoryFilePath, 'utf8');
-            const fingerprint = fingerprintOf(raw);
+            const fingerprint = fingerprintOf(JSON.stringify(graph));
 
             if (!this.sqlite) {
                 this.sqlite = new SqliteIndex(path.join(memoryDir, '.memfs-index.sqlite')).open();
@@ -225,7 +224,7 @@ export class SearchIntegrator {
         } catch (error) {
             console.error('[MCP Server] SQLite index unavailable (' + error.message +
                 '); falling back to the heap index');
-            this.sqliteDisabled = true;
+            // Do not latch this off: the next build retries the database.
             this.sqlite = null;
             await this.hybridService.buildIndex(graph.entities, graph.observations);
             return 'heap (fallback)';
