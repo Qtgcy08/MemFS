@@ -1959,11 +1959,13 @@ server.registerTool("getConsole", {
         // best effort
     }
 
-    // Easter egg for 洛天依's 11th birthday
+    // Easter eggs: Vsinger birthdays + Ada Lovelace
     if (easterEgg) {
         lines.push('');
         lines.push('🎸 乐正司百曲，绫动万年红 —— 阿绫11周年生日快乐！[v2.4.12]');
         lines.push('🎤 华风夏韵，洛水天依 —— 洛天依14周年生日快乐！[v3.7.12]');
+        lines.push('🎹 商音落键，摩柯蓝 0080FF —— 徵羽摩柯8周年生日快乐！[v3.12.10]');
+        lines.push('🧮 诗人之女，代码之始 —— 阿达·洛芙莱斯211周年诞辰！[v3.12.10]');
     }
     
     return {
