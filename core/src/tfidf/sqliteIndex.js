@@ -148,13 +148,13 @@ export class SqliteIndex {
         // doc_entities is what gives a shared observation to every entity.
         this.stmt.postings = db.prepare(
             'SELECT d.doc_id AS docId, e.name AS entityName, d.field AS field, ' +
-            'd.len AS len, COALESCE(f.n, 1) AS df, ' +
+            'd.len AS len, (SELECT COUNT(*) FROM postings p2 WHERE p2.token_id = p.token_id) AS df, ' +
             'CASE WHEN b.doc_id IS NULL THEN 0 ELSE 1 END AS bold ' +
             'FROM postings p ' +
             'JOIN docs d ON d.id = p.doc_id ' +
             'JOIN doc_entities de ON de.doc_id = p.doc_id ' +
             'JOIN entities e ON e.id = de.entity_id ' +
-            'LEFT JOIN df f ON f.token_id = p.token_id ' +
+            ' ' +
             'LEFT JOIN bold b ON b.doc_id = p.doc_id AND b.token_id = p.token_id ' +
             'WHERE p.token_id = ?'
         );
@@ -411,10 +411,7 @@ export class SqliteIndex {
             let docIdNum;
             if (existing) {
                 docIdNum = existing.id;
-                for (const row of this.stmt.tokensOfDoc.all(docIdNum)) {
-                    this.stmt.decDf.run(row.token_id);
-                    this.stmt.dropDf.run(row.token_id);
-                }
+                
                 this.stmt.deletePostingsFor.run(docIdNum);
                 this.stmt.deleteBoldFor.run(docIdNum);
                 this.stmt.updateDoc.run(entityName, field, tokens.size, docIdNum);
@@ -426,7 +423,6 @@ export class SqliteIndex {
             for (const token of tokens) {
                 const tokenId = this._tokenId(token);
                 this.stmt.insertPosting.run(tokenId, docIdNum);
-                this.stmt.incDf.run(tokenId);
             }
             for (const token of boldTokens || []) {
                 this.stmt.insertBold.run(docIdNum, this._tokenId(token));
@@ -456,10 +452,7 @@ export class SqliteIndex {
                 const left = this.stmt.docEntityCount.get(doc.id);
                 if (left && left.n > 0) continue;
 
-                for (const row of this.stmt.tokensOfDoc.all(doc.id)) {
-                    this.stmt.decDf.run(row.token_id);
-                    this.stmt.dropDf.run(row.token_id);
-                }
+                
                 this.stmt.deletePostingsFor.run(doc.id);
                 this.stmt.deleteBoldFor.run(doc.id);
                 this.stmt.deleteDocEntities.run(doc.id);
