@@ -6,7 +6,6 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import express from 'express';
 import { z } from "zod";
-import Fuse from 'fuse.js';
 import { promises as fs, existsSync, readFileSync, rmdirSync, unlinkSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -2150,7 +2149,7 @@ server.registerTool("listGraph", {
 // Register search_nodes tool
 server.registerTool("searchNode", {
     title: "Search Node",
-    description: "Search entities using BM25 + Fuse.js hybrid search with relevance scoring. Returns sorted results with related entities and observations. Use legacyGrep=true for traditional keyword matching.",
+    description: "Search entities using BM25 with field weighting and relevance scoring. Returns sorted results with related entities and observations. Use legacyGrep=true for traditional keyword matching.",
     inputSchema: {
         query: z.string().describe("The search query to match against entity names, types, definitions, and observation content"),
         time: z.boolean().optional().default(false).describe("Include observation timestamps (createdAt)"),
@@ -2159,17 +2158,15 @@ server.registerTool("searchNode", {
         maxObservationsPerEntity: z.number().optional().default(5).describe("Maximum observations per entity (default: 5)"),
         totalMultiplier: z.number().optional().default(3).describe("Total output limit multiplier: limit × maxObservationsPerEntity × totalMultiplier (default: 3)"),
         bm25Weight: z.number().optional().default(0.7).describe("Weight for BM25 ranking (0-1, default: 0.7)"),
-        fuzzyWeight: z.number().optional().default(0.3).describe("Weight for Fuse.js fuzzy matching (0-1, default: 0.3)"),
         minScore: z.number().optional().default(0.1).describe("Minimum relevance score threshold (default: 0.1)")
     },
-}, async ({ query, time, legacyGrep, limit, maxObservationsPerEntity, totalMultiplier, bm25Weight, fuzzyWeight, minScore }) => {
+}, async ({ query, time, legacyGrep, limit, maxObservationsPerEntity, totalMultiplier, bm25Weight, minScore }) => {
     const result = await searchIntegrator.searchNode(query, {
         legacyGrep,
         time,
         limit,
         maxObservationsPerEntity,
         bm25Weight,
-        fuzzyWeight,
         minScore
     });
     // _meta 为内部调试信息，不返回给 LLM

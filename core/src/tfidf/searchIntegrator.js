@@ -5,10 +5,12 @@
 
 import { HybridSearchService } from './hybridSearchService.js';
 import { TraditionalSearcher } from './traditionalSearch.js';
+import { SqliteIndex, fingerprintOf } from './sqliteIndex.js';
 import { Worker } from 'worker_threads';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import os from 'os';
+import { promises as fsp, statSync } from 'fs';
 
 function formatIndexSize(sizeBytes) {
     if (sizeBytes >= 1024 * 1024) {
@@ -20,7 +22,7 @@ function formatIndexSize(sizeBytes) {
     return `${sizeBytes} B`;
 }
 // Coalesced index rebuild: wait for the write burst to go quiet before paying
-// for a full BM25 + Fuse rebuild, so N writes in one tool call cost one rebuild
+// for a full BM25 rebuild, so N writes in one tool call cost one rebuild
 // instead of N. Trailing debounce; the cap keeps a writer that never pauses
 // from starving the rebuild forever.
 const INDEX_REBUILD_IDLE_MS = 500;
@@ -67,11 +69,9 @@ export class SearchIntegrator {
     constructor(knowledgeGraphManager) {
         this.manager = knowledgeGraphManager;
         this.hybridService = new HybridSearchService({
-            bm25Weight: 0.7,    // Primary sorting
-            fuzzyWeight: 0.3,     // Secondary support
-            limit: 15,            // Default: 15 results
-            minScore: 0.1,
-            fuzzyThreshold: 0.1  // Very strict to avoid false positives
+            bm25Weight: 0.7,
+            limit: 15,
+            minScore: 0.1
         });
         this.traditionalSearcher = new TraditionalSearcher();
 
@@ -87,6 +87,12 @@ export class SearchIntegrator {
         this._rebuildMaxTimer = null;
         this._rebuildScheduled = false;
         this._rebuildRunning = false;
+
+        // Persistent index. Created on first use; null until a memory directory
+        // is known, and permanently null if the database cannot be opened.
+        this.sqlite = null;
+        this.sqliteDisabled = false;
+        this._sqliteSize = null;
     }
 
     /**
@@ -105,16 +111,15 @@ export class SearchIntegrator {
 
         this._buildPromise = (async () => {
             const graph = await this.manager.loadGraph();
-            await this.hybridService.buildIndex(graph.entities, graph.observations);
+            const mode = await this._buildInto(graph);
 
             // A write that landed while we were building bumped the generation:
             // this index is already stale, so do not report it as ready.
             this.isIndexed = generation === this._indexGeneration;
 
             const elapsed = Date.now() - startTime;
-            const stats = this.hybridService.tfidfSearcher.getStats();
-            const indexSizeStr = formatIndexSize(stats.indexSizeBytes || 0);
-            console.error(`[MCP Server] ${label}: ${indexSizeStr} in ${elapsed}ms at ${new Date().toISOString()}`);
+            const indexSizeStr = formatIndexSize(this.getIndexSize());
+            console.error(`[MCP Server] ${label}: ${indexSizeStr} in ${elapsed}ms (${mode}) at ${new Date().toISOString()}`);
 
             if (!this.isIndexed) {
                 // Keep the index fresh without blocking the caller
@@ -130,12 +135,73 @@ export class SearchIntegrator {
     }
 
     /**
+     * Build the index, preferring the SQLite copy when a memory directory is known.
+     *
+     * The database is a cache over memory.jsonl: whenever the fingerprint of the
+     * JSONL does not match the one recorded in the index, it is rebuilt from
+     * scratch. A database that cannot be opened must not take search down with
+     * it, so every failure here falls back to the in-memory index.
+     *
+     * @param {object} graph
+     * @returns {Promise<string>} which backend served this build
+     */
+    async _buildInto(graph) {
+        const searcher = this.hybridService.tfidfSearcher;
+        const memoryFilePath = this.manager && this.manager.memoryFilePath;
+        const memoryDir = memoryFilePath ? path.dirname(memoryFilePath) : null;
+
+        if (!memoryDir || this.sqliteDisabled) {
+            await this.hybridService.buildIndex(graph.entities, graph.observations);
+            return 'heap';
+        }
+
+        try {
+            const raw = await fsp.readFile(memoryFilePath, 'utf8');
+            const fingerprint = fingerprintOf(raw);
+
+            if (!this.sqlite) {
+                this.sqlite = new SqliteIndex(path.join(memoryDir, '.memfs-index.sqlite')).open();
+            }
+
+            if (this.sqlite.isFresh(fingerprint)) {
+                searcher.attachSql(this.sqlite);
+                this.hybridService.isIndexed = true;
+                return 'sqlite, reused';
+            }
+
+            searcher.buildIndexToSql(this.sqlite, graph.entities, graph.observations, fingerprint);
+            searcher.attachSql(this.sqlite);
+            this.hybridService.isIndexed = true;
+            return 'sqlite, built';
+        } catch (error) {
+            console.error('[MCP Server] SQLite index unavailable (' + error.message +
+                '); falling back to the heap index');
+            this.sqliteDisabled = true;
+            this.sqlite = null;
+            await this.hybridService.buildIndex(graph.entities, graph.observations);
+            return 'heap (fallback)';
+        }
+    }
+
+    /**
      * Get index size in bytes
      */
     getIndexSize() {
         if (!this.isIndexed) return 0;
+        if (this.sqlite) {
+            if (this._sqliteSize === null) this._sqliteSize = this._statSize(this.sqlite.dbPath);
+            if (this._sqliteSize !== null) return this._sqliteSize;
+        }
         const stats = this.hybridService.tfidfSearcher.getStats();
         return stats.indexSizeBytes || 0;
+    }
+
+    _statSize(file) {
+        try {
+            return statSync(file).size;
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -150,8 +216,6 @@ export class SearchIntegrator {
             includeObservations = true,
             // Hybrid search parameters
             bm25Weight = 0.7,
-            fuzzyWeight = 0.3,
-            fuzzyThreshold = 0.1,  // Very strict
             minScore = 0.1
         } = options;
 
@@ -185,9 +249,7 @@ export class SearchIntegrator {
         const result = this.hybridService.search(query, {
             limit,
             minScore,
-            bm25Weight,
-            fuzzyWeight,
-            fuzzyThreshold
+            bm25Weight
         });
 
         // Convert to standard return format - 只返回排序后的实体名列表
@@ -426,7 +488,6 @@ export class SearchIntegrator {
                 returnedCount: result.stats.returnedCount,
                 relatedEntitiesCount: sortedRelatedEntities.length,
                 bm25Weight,
-                fuzzyWeight,
                 minScore: result.stats.minScore,
                 limit,
                 indexStatus: this.isIndexed ? 'ready' : 'rebuilding',

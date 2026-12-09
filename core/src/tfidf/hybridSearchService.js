@@ -1,11 +1,10 @@
 /**
  * Hybrid Search Service
- * Combines BM25 + Fuse.js with weighted fusion
+ * BM25 search with field weighting and per-term penalties
  * Supports: query tokenization → individual search → aggregation → deduplication
  */
 
 import { NaturalTfIdfSearcher } from './bm25Search.js';
-import { FuseSearcher } from './fuseSearch.js';
 
 /**
  * Generate n-gram tokens from a string
@@ -129,7 +128,7 @@ function tokenizeQuery(query) {
 
 /**
  * Hybrid Search Service
- * Weighted fusion of TF-IDF and fuzzy search with tokenization support
+ * BM25 search with tokenization and per-term penalties
  */
 
 // Unified field weights - single source of truth
@@ -149,21 +148,9 @@ export class HybridSearchService {
             fieldWeights
         });
 
-        // Convert fieldWeights to Fuse.js keys format
-        const fuseKeys = Object.entries(fieldWeights).map(([name, weight]) => ({
-            name,
-            weight
-        }));
-
-        this.fuseSearcher = new FuseSearcher({
-            threshold: options.fuzzyThreshold || 0.1,  // Very strict
-            keys: fuseKeys
-        });
-
         this.options = {
             // Weight distribution
             bm25Weight: options.bm25Weight || options.tfidfWeight || 0.7,  // tfidfWeight for backward compat
-            fuzzyWeight: options.fuzzyWeight || 0.3,
 
             // Return limit
             limit: options.limit || 15,
@@ -183,14 +170,12 @@ export class HybridSearchService {
         const startTime = Date.now();
 
         this.tfidfSearcher.buildIndex(entities, observations);
-        this.fuseSearcher.buildIndex(entities, observations);
 
         this.lastBuildTime = Date.now() - startTime;
         this.isIndexed = true;
 
         return {
             tfidfStats: this.tfidfSearcher.getStats(),
-            fuseStats: this.fuseSearcher.getStats(),
             buildTime: this.lastBuildTime
         };
     }
@@ -213,19 +198,10 @@ export class HybridSearchService {
         
         const tfidfResults = this.tfidfSearcher.search(term, searchOptions);
 
-        // Skip fuzzy search for very short terms to avoid false positives
-        // TF-IDF is more precise for short terms
-        let fuseResults = [];
-        if (term.length >= 3) {
-            fuseResults = this.fuseSearcher.search(term, { topK: 50 });
-        }
-
         return {
             term,
             tfidfResults,
-            fuseResults,
-            tfidfCount: tfidfResults.length,
-            fuseCount: fuseResults.length
+            tfidfCount: tfidfResults.length
         };
     }
 
@@ -238,18 +214,10 @@ export class HybridSearchService {
         // Collect all entity scores
         const entityScores = new Map();
 
-        termResults.forEach(({ term, tfidfResults, fuseResults, isFullQuery, penalty }) => {
-            // Process TF-IDF results
+        termResults.forEach(({ term, tfidfResults, isFullQuery, penalty }) => {
             tfidfResults.forEach(result => {
                 if (result.score > 0) {
-                    this.addEntityScore(entityScores, result, term, 'tfidf', isFullQuery, penalty);
-                }
-            });
-
-            // Process Fuse results
-            fuseResults.forEach(result => {
-                if (result.score > 0) {
-                    this.addEntityScore(entityScores, result, term, 'fuse', isFullQuery, penalty);
+                    this.addEntityScore(entityScores, result, term, isFullQuery, penalty);
                 }
             });
         });
@@ -263,11 +231,10 @@ export class HybridSearchService {
      * @param {Map} entityScores - Entity scores map
      * @param {object} result - Search result
      * @param {string} term - Matched term
-     * @param {string} source - 'tfidf' or 'fuse'
      * @param {boolean} isFullQuery - Whether term is full query
      * @param {number} penalty - Gram penalty (1/e^(n-2))
      */
-    addEntityScore(entityScores, result, term, source, isFullQuery = false, penalty = 1.0) {
+    addEntityScore(entityScores, result, term, isFullQuery = false, penalty = 1.0) {
         const { entityName, normalizedScore, matchedFields } = result;
 
         if (!entityScores.has(entityName)) {
@@ -275,7 +242,6 @@ export class HybridSearchService {
                 entityName,
                 totalScore: 0,
                 tfidfScore: 0,
-                fuzzyScore: 0,
                 matchedTerms: new Set(),
                 matchedFields: new Map(),
                 fullQueryMatch: false,
@@ -304,12 +270,7 @@ export class HybridSearchService {
         // Apply weight multiplier and gram penalty
         const weightedScore = normalizedScore * weightMultiplier * penalty;
 
-        // Add score based on source
-        if (source === 'tfidf') {
-            entry.tfidfScore += weightedScore;
-        } else {
-            entry.fuzzyScore += weightedScore;
-        }
+        entry.tfidfScore += weightedScore;
 
         // Track matched terms
         entry.matchedTerms.add(term);
@@ -337,7 +298,7 @@ export class HybridSearchService {
      * CRITICAL: Full query + name match gets an additional 2x boost
      * (on top of the 10x from addEntityScore -> 20x net; non-name full query: 2x * 1.5 = 3x)
      */
-    applyFusion(entityScores, bm25Weight, fuzzyWeight, fullQuery) {
+    applyFusion(entityScores, bm25Weight, fullQuery) {
         const results = [];
 
         // Additional boost for full query name match
@@ -345,10 +306,7 @@ export class HybridSearchService {
         const FULL_QUERY_NAME_BOOST = 2.0;  // Extra boost for full query + name (10x * 2 = 20x net)
 
         entityScores.forEach(entry => {
-            // Apply weighted fusion
-            const finalScore =
-                bm25Weight * entry.tfidfScore +
-                fuzzyWeight * entry.fuzzyScore;
+            const finalScore = bm25Weight * entry.tfidfScore;
 
             // Boost for matching multiple terms
             const termBoost = Math.log2(1 + entry.matchedTerms.size);
@@ -367,7 +325,6 @@ export class HybridSearchService {
                 entityName: entry.entityName,
                 score: finalBoostedScore,
                 tfidfScore: entry.tfidfScore,
-                fuzzyScore: entry.fuzzyScore,
                 matchedTerms: Array.from(entry.matchedTerms),
                 matchedFields: Array.from(entry.matchedFields.values()),
                 fullQueryMatch: entry.fullQueryMatch,
@@ -389,8 +346,7 @@ export class HybridSearchService {
         const {
             limit = this.options.limit,
             minScore = this.options.minScore,
-            bm25Weight = this.options.bm25Weight,
-            fuzzyWeight = this.options.fuzzyWeight
+            bm25Weight = this.options.bm25Weight
         } = options;
 
         // Step 1: Tokenize query
@@ -405,7 +361,6 @@ export class HybridSearchService {
                     totalCandidates: 0,
                     returnedCount: 0,
                     bm25Weight,
-                    fuzzyWeight,
                     limit,
                     minScore
                 },
@@ -431,7 +386,7 @@ export class HybridSearchService {
         const entityScores = this.aggregateResults(termResults, fullQuery);
 
         // Step 4: Apply fusion with full query boost
-        const fusedResults = this.applyFusion(entityScores, bm25Weight, fuzzyWeight, fullQuery);
+        const fusedResults = this.applyFusion(entityScores, bm25Weight, fullQuery);
 
         // Step 5: Filter and limit
         const filteredResults = fusedResults
@@ -453,7 +408,6 @@ export class HybridSearchService {
                 totalCandidates: entityScores.size,
                 returnedCount: results.length,
                 bm25Weight,
-                fuzzyWeight,
                 limit,
                 minScore
             },
@@ -461,8 +415,7 @@ export class HybridSearchService {
                 tokenization: termResults.map(tr => ({
                     term: tr.term,
                     isFullQuery: tr.isFullQuery || false,
-                    tfidfCount: tr.tfidfCount,
-                    fuseCount: tr.fuseCount
+                    tfidfCount: tr.tfidfCount
                 })),
                 scoring: {
                     fullQueryNameMatchBoost: '5x base + 2x fusion = 10x total',

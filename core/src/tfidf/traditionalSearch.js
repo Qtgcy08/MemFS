@@ -242,7 +242,6 @@ export class TraditionalSearcher {
                 totalCandidates: relevantEntities.length,
                 returnedCount: cleanedEntities.length,
                 bm25Weight: 0,
-                fuzzyWeight: 0,
                 timestamp: new Date().toISOString()
             }
         };
