@@ -85,11 +85,16 @@ function tokenizeQuery(query) {
     const whitespaceTokens = cleaned.split(/\s+/).filter(t => t.length > 0);
 
     whitespaceTokens.forEach(token => {
-        if (token === fullQuery) return;
+        // fullQuery is already in the token set; only the re-add is redundant.
+        // Returning here also skipped the n-gram expansion below, which left a
+        // single-term query as one unsplit string - a token that matches nothing
+        // in an index built from whole field contents.
+        if (token !== fullQuery) {
 
         // 原始 token
         tokens.add(token);
         tokenPenalties[token] = 1.0;
+        }
 
         // Step 4: Incremental n-gram (avoid O(n²) explosion)
         // n=3: 2-gram; n=4: 2-gram+3-gram; n>=5: 2-gram+3-gram+4-gram

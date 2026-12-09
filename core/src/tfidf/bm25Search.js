@@ -525,7 +525,7 @@ export class NaturalTfIdfSearcher {
 
         // Use provided tokens or generate new ones
         const queryTokens = providedTokens
-            ? new Set(providedTokens)
+            ? new Set(providedTokens.map(t => t.toLowerCase()))
             : new Set(tokenizeForIndex(query.toLowerCase()));
 
         if (queryTokens.size === 0) {

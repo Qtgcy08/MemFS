@@ -121,19 +121,19 @@ check('bm25Score 与 _bm25 同值', () => {
     // Take a real document out of the index instead of hard-coding a name: the
     // assertion is about the formula, not about how a docId happens to be spelled.
     const docId = [...heap.documents.keys()]
-        .find(key => heap.documents.get(key).tokens.has('IOE'));
+        .find(key => heap.documents.get(key).tokens.has('ioe'));
     assert.ok(docId, '索引里没有含 IOE 的文档');
-    const fromHeap = heap._bm25('IOE', docId);
+    const fromHeap = heap._bm25('ioe', docId);
     const stats = heap.getStats();
     const direct = bm25Score({
         f: 1,
-        df: heap.docFrequency.get('IOE') || 1,
+        df: heap.docFrequency.get('ioe') || 1,
         len: heap.docLengths.get(docId) || 1,
         avgdl: stats.avgDocLength,
         // totalDocs, not getStats().totalDocuments: the two differ when a document
         // is shared by several entities, and the scorer uses totalDocs.
         N: heap.totalDocs,
-        bold: Boolean(heap.boldDocTokens.get(docId)?.has('IOE'))
+        bold: Boolean(heap.boldDocTokens.get(docId)?.has('ioe'))
     });
     assert.ok(Math.abs(fromHeap - direct) < 1e-12,
         'heap=' + fromHeap + ' direct=' + direct);

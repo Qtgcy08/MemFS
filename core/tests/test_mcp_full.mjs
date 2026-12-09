@@ -145,10 +145,6 @@ async function test() {
         // ============================================================
         section('Read 工具组 (6个)');
 
-        // Known failure since Fuse was removed: this returns an empty list even for the
-        // full entity name or the name suffix, while readNode on the same name works.
-        // The query wording is not the variable - the search path is. Do not paper over
-        // it by picking a query that happens to pass.
         const searchResult = await client.callTool('searchNode', { query: PREFIX });
         const searchData = parseToolResult(searchResult);
         assert(searchData && searchData.entities && searchData.entities.length > 0, '5. searchNode 搜索实体');
