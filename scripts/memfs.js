@@ -214,9 +214,9 @@ function typeText(prop) {
     return t;
 }
 
-function clip(text, max) {
-    const one = String(text || '').replace(/\s+/g, ' ').trim();
-    return one.length > max ? one.slice(0, max) + '…' : one;
+// 只压排版（换行与多余空白），一个字都不截——文本必须原样回传。
+function oneLine(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
 }
 
 function renderParams(schema, indent, required) {
@@ -225,7 +225,7 @@ function renderParams(schema, indent, required) {
     const req = required || (schema && schema.required) || [];
     for (const [k, v] of Object.entries(props)) {
         const mark = req.includes(k) ? ' (必填)' : '';
-        const desc = v.description ? '  — ' + clip(v.description, 70) : '';
+        const desc = v.description ? '  — ' + oneLine(v.description) : '';
         lines.push(indent + '--' + k + ' <' + typeText(v) + '>' + mark + desc);
         if (schemaType(v) === 'array' && v.items) {
             if (Array.isArray(v.items.oneOf)) {
@@ -242,9 +242,9 @@ function renderParams(schema, indent, required) {
     return lines;
 }
 
-function renderTool(t, full = false) {
-    const desc = t.description ? (full ? t.description : clip(t.description, 100)) : '';
-    const lines = [t.name + (desc ? '  — ' + desc : '')];
+function renderTool(t) {
+    const desc = t.description ? '  — ' + oneLine(t.description) : '';
+    const lines = [t.name + desc];
     const params = renderParams(t.inputSchema, '  ');
     lines.push(...(params.length ? params : ['  （无参数）']));
     return lines.join('\n');
@@ -451,7 +451,7 @@ async function main() {
             if (listKey === '--list-json') {
                 console.log(JSON.stringify(want ? picked[0] : picked, null, 2));
             } else {
-                console.log(picked.map((t) => renderTool(t, Boolean(want))).join('\n\n'));
+                console.log(picked.map(renderTool).join('\n\n'));
             }
             return;
         }
