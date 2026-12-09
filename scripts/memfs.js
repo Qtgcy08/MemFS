@@ -275,29 +275,6 @@ async function readJsonArg(spec) {
 }
 
 
-// ---------------------------------------------------------------- 输出清洗
-
-/**
- * 去掉检索结果里的结构性噪声，保留内容。
- * observationIds -> observationCount；_related 删除。
- * 默认输出走这里，--raw 走原始 MCP 响应。
- */
-function compact(value) {
-    if (Array.isArray(value)) return value.map(compact);
-    if (value === null || typeof value !== 'object') return value;
-
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-        if (k === '_related') continue;
-        if (k === 'observationIds') {
-            if (Array.isArray(v) && v.length > 0) out.observationCount = v.length;
-            continue;
-        }
-        out[k] = compact(v);
-    }
-    return out;
-}
-
 // ---------------------------------------------------------------- 主流程
 
 function usage() {
@@ -489,13 +466,12 @@ async function main() {
                 data = result;
             }
             if (data !== null) {
-                // 默认输出清洗两件事：
-                // 1. observationIds 是裸 ID 列表（几十个数字），_related 是搜索侧边信息，
-                //    两者对判断没有增量信息；用 observationCount 保留数量。
-                // 2. 不做缩进——JSON 的缩进在这里占了一半以上的体积，
-                //    而模型读单行 JSON 不比读缩进 JSON 差。--pretty 换回缩进。
+                // 默认单行输出：缩进在这里占了一半以上的体积，
+                // 而模型读单行 JSON 不比读缩进 JSON 差。--pretty 换回缩进。
+                // 字段一个不删：observationIds 是下一步 readObservation 的句柄，
+                // _related 是搜索的边缘证据；它们都是路，不是噪声。
                 const pretty = argvRest.includes('--pretty');
-                console.log(JSON.stringify(compact(data), null, pretty ? 2 : 0));
+                console.log(JSON.stringify(data, null, pretty ? 2 : 0));
             }
         }
     } catch (err) {
