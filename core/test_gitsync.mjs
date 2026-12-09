@@ -1,217 +1,181 @@
 /**
  * Git Sync 功能测试
- * 使用 gitSyncStatus 工具测试有无 git 环境的反应
+ *
+ * 早期版本调用过一个从未注册的 `gitSyncStatus` 工具，因此这个文件测的是空气：
+ * 每次调用都返回 "Tool gitSyncStatus not found"，六个场景全部失败。
+ *
+ * 现在改为测**真实可观测的行为**——GITAUTOCOMMIT 的取值如何决定
+ * memory 目录里是否建立 git 仓库、写入是否产生提交。这才是 gitSync 的实际契约。
  */
 
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
+import { promises as fs } from 'fs';
+import os from 'os';
 import path from 'path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// 测试场景
+// GITAUTOCOMMIT 的合法取值与预期是否启用 git 同步
 const scenarios = [
-    {
-        name: '场景1: GITAUTOCOMMIT 未设置',
-        env: {},
-        expectedGitSync: false,
-        description: 'gitSyncEnabled=false, 返回 "requires GITAUTOCOMMIT=true to activate"'
-    },
-    {
-        name: '场景2: GITAUTOCOMMIT=false',
-        env: { GITAUTOCOMMIT: 'false' },
-        expectedGitSync: false,
-        description: 'gitSyncEnabled=false, 返回 "requires GITAUTOCOMMIT=true to activate"'
-    },
-    {
-        name: '场景3: GITAUTOCOMMIT=true',
-        env: { GITAUTOCOMMIT: 'true' },
-        expectedGitSync: true,
-        description: 'gitSyncEnabled=true, git已安装则正常工作'
-    },
-    {
-        name: '场景4: GITAUTOCOMMIT=1',
-        env: { GITAUTOCOMMIT: '1' },
-        expectedGitSync: true,
-        description: 'gitSyncEnabled=true (1 等同于 true)'
-    },
-    {
-        name: '场景5: GITAUTOCOMMIT=yes',
-        env: { GITAUTOCOMMIT: 'yes' },
-        expectedGitSync: true,
-        description: 'gitSyncEnabled=true (yes 等同于 true)'
-    },
-    {
-        name: '场景6: GITAUTOCOMMIT=YES (大写)',
-        env: { GITAUTOCOMMIT: 'YES' },
-        expectedGitSync: true,
-        description: 'gitSyncEnabled=true (不区分大小写)'
-    }
+    { name: '未设置', env: {}, expected: false },
+    { name: 'false', env: { GITAUTOCOMMIT: 'false' }, expected: false },
+    { name: 'true', env: { GITAUTOCOMMIT: 'true' }, expected: true },
+    { name: '1', env: { GITAUTOCOMMIT: '1' }, expected: true },
+    { name: 'yes', env: { GITAUTOCOMMIT: 'yes' }, expected: true },
+    { name: 'YES（大写）', env: { GITAUTOCOMMIT: 'YES' }, expected: true }
 ];
 
-// MCP 请求模拟 - 使用 tools/call
-function createToolCallRequest(id, toolName, args = {}) {
-    return {
-        jsonrpc: '2.0',
-        id,
-        method: 'tools/call',
-        params: { name: toolName, arguments: args }
-    };
+let passed = 0;
+let failed = 0;
+
+function report(ok, label, detail = '') {
+    if (ok) {
+        passed++;
+        console.log('✅ ' + label);
+    } else {
+        failed++;
+        console.log('❌ ' + label + (detail ? ' — ' + detail : ''));
+    }
 }
 
-// 启动 MCP 服务器并返回进程
-function startServer(env = {}) {
-    const serverEnv = { 
-        ...process.env, 
-        ...env
+/**
+ * 启动一个服务端实例，让它在指定 memory 目录上运行，
+ * 写入一个实体，然后观察该目录是否成为 git 仓库、是否产生提交。
+ */
+async function runScenario(scenario) {
+    // 用仓库内的临时目录，而不是系统 temp：后者在受限环境里可能不可写
+    const memDir = path.join(__dirname, '.test_gitsync_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+    await fs.mkdir(memDir, { recursive: true });
+
+    const serverEnv = {
+        ...process.env,
+        MEMORY_DIR: memDir,
+        ...scenario.env
     };
-    
-    return spawn('node', ['index.js'], {
+
+    const server = spawn('node', ['index.js'], {
         cwd: __dirname,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: serverEnv
     });
-}
 
-// 发送请求并获取响应
-async function sendRequest(server, request, timeout = 5000) {
-    return new Promise((resolve, reject) => {
-        let data = '';
-        let stderrData = '';
+    let buffer = '';
+    const pending = new Map();
+    let nextId = 1;
 
-        const timer = setTimeout(() => {
-            reject(new Error(`Request timeout after ${timeout}ms. Data: ${data}`));
-        }, timeout);
-
-        server.stdout.on('data', (chunk) => {
-            data += chunk.toString();
-            // console.log('   stdout:', chunk.toString().substring(0, 100));
-        });
-
-        server.stderr.on('data', (chunk) => {
-            stderrData += chunk.toString();
-        });
-
-        server.on('error', (err) => {
-            clearTimeout(timer);
-            reject(err);
-        });
-
-        server.stdin.write(JSON.stringify(request) + '\n');
-
-        // 等待响应 - 跳过非JSON行
-        const checkInterval = setInterval(() => {
-            const lines = data.split('\n');
-            for (const line of lines) {
-                if (!line.trim()) continue;
-                // 跳过非JSON行 (如 "MCP error" 等)
-                if (!line.trim().startsWith('{')) {
-                    // console.log(`   跳过非JSON行: ${line.trim().substring(0, 50)}`);
-                    continue;
+    server.stdout.on('data', (chunk) => {
+        buffer += chunk.toString();
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+            if (!line.trim().startsWith('{')) continue;
+            try {
+                const msg = JSON.parse(line);
+                if (msg.id && pending.has(msg.id)) {
+                    pending.get(msg.id)(msg);
+                    pending.delete(msg.id);
                 }
-                try {
-                    const response = JSON.parse(line);
-                    if (response.id === request.id) {
-                        clearInterval(checkInterval);
-                        clearTimeout(timer);
-                        resolve({ response, stderr: stderrData });
-                        return;
-                    }
-                } catch (e) {
-                    // 继续等待
-                }
+            } catch {
+                // 非 JSON 行，忽略
             }
-            // 检查是否收到错误信息
-            if (data.includes('MCP error')) {
-                clearInterval(checkInterval);
-                clearTimeout(timer);
-                reject(new Error(`MCP error detected in output: ${data.substring(0, 200)}`));
-            }
-        }, 100);
-    });
-}
-
-// 测试 git 安装状态
-async function testGitInstallation() {
-    console.log('\n============================================================');
-    console.log('测试 Git 安装检测');
-    console.log('============================================================\n');
-
-    const { execSync } = await import('child_process');
-    try {
-        const version = execSync('git --version', { encoding: 'utf8' }).trim();
-        console.log(`✅ Git 已安装: ${version}`);
-        return true;
-    } catch {
-        console.log('❌ Git 未安装');
-        return false;
-    }
-}
-
-// 运行单个场景测试
-async function runScenario(scenario) {
-    console.log(`\n${'='.repeat(60)}`);
-    console.log(scenario.name);
-    console.log(`${'='.repeat(60)}`);
-    console.log(`📋 ${scenario.description}`);
-    console.log(`🔧 环境变量: GITAUTOCOMMIT=${scenario.env.GITAUTOCOMMIT || '(未设置)'}`);
-
-    const server = startServer(scenario.env);
-    
-    // 等待服务器启动
-    await new Promise(resolve => setTimeout(resolve, 800));
-
-    const request = createToolCallRequest(1, 'gitSyncStatus');
-    
-    try {
-        const { response, stderr } = await sendRequest(server, request);
-        
-        if (response.result && response.result.content) {
-            const result = JSON.parse(response.result.content[0].text);
-            console.log('\n📊 返回结果:');
-            console.log(`   gitSyncEnabled: ${result.gitSyncEnabled}`);
-            console.log(`   gitInstalled: ${result.gitInstalled}`);
-            
-            if (result.warnings && result.warnings.length > 0) {
-                console.log('   warnings:');
-                result.warnings.forEach(w => console.log(`     - ${w}`));
-            }
-
-            // 验证
-            if (result.gitSyncEnabled === scenario.expectedGitSync) {
-                console.log('   ✅ gitSyncEnabled 符合预期');
-            } else {
-                console.log(`   ❌ gitSyncEnabled 不符合预期 (期望: ${scenario.expectedGitSync}, 实际: ${result.gitSyncEnabled})`);
-            }
-        } else if (response.error) {
-            console.log(`❌ MCP 错误: ${JSON.stringify(response.error)}`);
-        } else {
-            console.log(`❓ 未知响应: ${JSON.stringify(response)}`);
         }
-    } catch (err) {
-        console.log(`❌ 测试失败: ${err.message}`);
+    });
+
+    const send = (method, params) => new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error('请求超时: ' + method));
+        }, 10000);
+        pending.set(id, (msg) => {
+            clearTimeout(timer);
+            resolve(msg);
+        });
+        server.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+
+    try {
+        // 等服务端就绪
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+
+        // 写入一个实体，触发 saveGraph -> autoCommit
+        await send('tools/call', {
+            name: 'createEntity',
+            arguments: {
+                entities: [{
+                    name: 'gitSync测试实体-' + Date.now(),
+                    entityType: '/测试/GitSync/',
+                    definition: '用于验证 GITAUTOCOMMIT 是否真的建立了 git 同步',
+                    observations: []
+                }]
+            }
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 800));
+
+        const gitDir = path.join(memDir, '.git');
+        const isRepo = await fs.stat(gitDir).then(s => s.isDirectory()).catch(() => false);
+
+        // 统计提交数
+        let commitCount = 0;
+        if (isRepo) {
+            const { execFileSync } = await import('child_process');
+            try {
+                const out = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+                    cwd: memDir, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']
+                });
+                commitCount = parseInt(out.trim(), 10) || 0;
+            } catch {
+                commitCount = 0;
+            }
+        }
+
+        if (scenario.expected) {
+            report(isRepo, 'GITAUTOCOMMIT=' + scenario.name + ' → 建立 git 仓库', '未建立 .git');
+            report(commitCount > 0, 'GITAUTOCOMMIT=' + scenario.name + ' → 写入产生提交', '提交数 ' + commitCount);
+        } else {
+            report(!isRepo, 'GITAUTOCOMMIT=' + scenario.name + ' → 不建立 git 仓库', '不该有 .git');
+        }
     } finally {
         server.kill();
-        await new Promise(resolve => setTimeout(resolve, 200));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await fs.rm(memDir, { recursive: true, force: true });
     }
 }
 
-// 主测试函数
 async function main() {
-    console.log('🧪 Git Sync 功能模拟测试 (使用 gitSyncStatus 工具)');
+    console.log('🧪 Git Sync 功能测试（观测真实行为：仓库建立与提交产生）');
     console.log('='.repeat(60));
 
-    // 先测试 git 安装状态
-    await testGitInstallation();
+    // git 是否可用
+    const { execFileSync } = await import('child_process');
+    try {
+        const version = execFileSync('git', ['--version'], { encoding: 'utf8' }).trim();
+        console.log('✅ Git 已安装: ' + version);
+    } catch {
+        console.log('❌ Git 未安装，跳过全部场景');
+        console.log('\n总测试数: 0 | 通过: 0 | 失败: 0');
+        return;
+    }
 
-    // 运行各个场景测试
     for (const scenario of scenarios) {
+        console.log('\n' + '='.repeat(60));
+        console.log(scenario.name);
+        console.log('='.repeat(60));
         await runScenario(scenario);
     }
 
     console.log('\n============================================================');
-    console.log('✅ 所有测试完成');
+    console.log('测试结果');
     console.log('============================================================');
+    console.log('总测试数: ' + (passed + failed));
+    console.log('✅ 通过: ' + passed);
+    console.log('❌ 失败: ' + failed);
+    console.log('通过率: ' + ((passed / (passed + failed)) * 100).toFixed(1) + '%');
 }
 
-main().catch(console.error);
+main().catch((err) => {
+    console.error('测试异常:', err.message);
+    process.exit(1);
+});

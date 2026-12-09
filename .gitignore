@@ -12,6 +12,7 @@ temp/
 # Test temp files
 .test_*.jsonl
 .test_mcp_*/
+core/.test_*/
 .memfs/
 # Generated graph exports
 graph.png

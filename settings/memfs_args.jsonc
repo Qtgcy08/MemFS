@@ -1,0 +1,44 @@
+{
+    // MemFS MCP 服务端的启动参数。
+    //
+    // scripts/memfs.js 读取本文件，把这里的 args 原样交给服务端，
+    // 模型就不必每次在命令行上复述一长串参数。
+    //
+    // 首次使用请先读 reference/INIT.md——它说明每一项的含义与怎么改。
+    // 本文件支持 JSONC：可以有注释和尾逗号（标准 JSON 不允许）。
+
+    // 服务端入口。相对于本文件所在目录（仓库根）。
+    "entry": "core/index.js",
+
+    // 传给服务端的命令行参数，顺序即执行顺序。
+    "args": [
+        // 记忆目录：jsonl 数据与 git 仓库都在这里。
+        // 绝对路径最稳妥；相对路径按进程 cwd 解析。
+        "--memory-dir",
+        "G:/AI/memory/memfs",
+
+        // 每次写入自动提交到 memory 仓库的 git。
+        "--git-autocommit",
+
+        // 启用 analyzeDuplicates 工具（按 BM25 相似度找重复 observation）。
+        "--duplicates",
+
+        // 每 20 次 autoCommit 检查一次 git gc。
+        // 注意：git 数的是松散对象，不是提交次数，详见 reference/REPO_MAINTENANCE.md。
+        "--autogc",
+        "20"
+    ],
+
+    // 环境变量。会覆盖 args 里的同名设置（服务端规则是 args > env）。
+    "env": {},
+
+    // 传输方式：stdio（默认，供 MCP 客户端拉起）| sse | http | both
+    // 只有需要对外提供服务时才改；stdio 之外的模式还要配 "port" 与 "token"。
+    "mode": "stdio",
+
+    // sse / http / both 模式监听的端口。
+    "port": 3100,
+
+    // sse / http 模式的访问令牌。
+    "token": null
+}
