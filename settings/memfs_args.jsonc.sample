@@ -1,4 +1,11 @@
-{
+// MemFS CLI 配置样例。
+//
+// 用法：复制为 settings/memfs_args.jsonc 后按需修改。
+// settings/memfs_args.jsonc 已被 .gitignore 排除——它是每台机器自己的配置，
+// 不进版本库；这份 .sample 说明它长什么样、每一项管什么。
+//
+// 首次使用先读 reference/INIT.md。
+//
     // MemFS MCP 服务端的启动参数。
     //
     // scripts/memfs.js 读取本文件，把这里的 args 原样交给服务端，

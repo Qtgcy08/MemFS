@@ -189,90 +189,91 @@ class MemfsClient {
 
 // ---------------------------------------------------------------- 参数解析
 
+// 工具参数从服务端的 tools/list schema 读出来，不在这里硬编码。
+// 服务端加参数、改类型，CLI 自动跟上，不会出现「文档说数组、实现收字符串」的漂移。
+
+function schemaType(prop) {
+    const t = prop && (prop.type || (Array.isArray(prop.type) ? prop.type[0] : null));
+    if (t === 'array') return 'array';
+    if (t === 'object') return 'object';
+    if (t === 'number' || t === 'integer') return 'number';
+    if (t === 'boolean') return 'boolean';
+    return 'string';
+}
+
+function coerce(value, prop) {
+    switch (schemaType(prop)) {
+        case 'array':
+            if (value[0] === '[') {
+                try { return JSON.parse(value); } catch { /* 当成单元素 */ }
+            }
+            return [value];
+        case 'object':
+            try { return JSON.parse(value); } catch { return value; }
+        case 'number': {
+            const n = Number(value);
+            return Number.isNaN(n) ? value : n;
+        }
+        case 'boolean':
+            return value === 'true';
+        default:
+            return value;
+    }
+}
+
 /**
- * 把命令行参数转成工具参数。
- *   --query "IOE"        → { query: "IOE" }
- *   --names A --names B  → { names: ["A", "B"] }
- *   --limit 5            → { limit: 5 }
- *   --flag               → { flag: true }
- *   --no-flag            → { flag: false }
+ * 把命令行参数转成工具参数，类型按 schema 推断：
+ *   --query "IOE"           → { query: "IOE" }
+ *   --names A --names B     → { names: ["A", "B"] }
+ *   --observationIds 42     → { observationIds: [42] }
+ *   --flag / --no-flag      → true / false
+ *
+ * 结构化参数请用 --json（文件或 stdin），不要在命令行上拼引号。
  */
-function parseToolArgs(argv) {
+function parseToolArgs(argv, props) {
     const args = {};
     for (let i = 0; i < argv.length; i++) {
         const token = argv[i];
         if (!token.startsWith('--')) continue;
 
-        let key = token.slice(2);
-        let value;
-
+        const key = token.slice(2);
         if (key.startsWith('no-')) {
             args[key.slice(3)] = false;
             continue;
         }
-        if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
-            value = argv[++i];
-        }
 
+        let value;
+        if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) value = argv[++i];
         if (value === undefined) {
             args[key] = true;
-        } else if (value === 'true' || value === 'false') {
-            args[key] = value === 'true';
-        } else if (value !== '' && !Number.isNaN(Number(value))) {
-            args[key] = Number(value);
-        } else if (value[0] === '[' || value[0] === '{') {
-            // 数组/对象类型的参数在命令行上只能传字符串，这里把它解析回去。
-            // 解析失败就原样保留，让服务端的 schema 报错指出问题。
-            try {
-                args[key] = JSON.parse(value);
-            } catch {
-                args[key] = value;
-            }
-        } else {
-            // 重复出现的键聚成数组
-            if (key in args) {
-                args[key] = Array.isArray(args[key]) ? [...args[key], value] : [args[key], value];
-            } else {
-                args[key] = value;
-            }
+            continue;
         }
-    }
-    // schema 要求数组的参数，只给一个值时也要包成数组
-    for (const key of ARRAY_PARAMS) {
-        if (key in args && !Array.isArray(args[key])) {
-            args[key] = [args[key]];
-        }
-    }
 
+        const coerced = coerce(value, props[key]);
+        if (key in args) {
+            const prev = Array.isArray(args[key]) ? args[key] : [args[key]];
+            args[key] = [...prev, ...(Array.isArray(coerced) ? coerced : [coerced])];
+        } else {
+            args[key] = coerced;
+        }
+    }
     return args;
 }
 
-// 这些参数在工具 schema 里是数组
-const ARRAY_PARAMS = new Set([
-    'names',
-    'entityNames',
-    'observationIds',
-    'entities',
-    'observations',
-    'relations'
-]);
+/**
+ * --json <file|@file|->：整个参数对象从文件或 stdin 读。
+ * 命令行上不出现任何引号与转义——这是结构化参数的正路。
+ */
+async function readJsonArg(spec) {
+    if (spec === '-') {
+        const chunks = [];
+        for await (const chunk of process.stdin) chunks.push(chunk);
+        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    }
+    const file = spec.startsWith('@') ? spec.slice(1) : spec;
+    return JSON.parse(await fs.readFile(path.resolve(process.cwd(), file), 'utf8'));
+}
 
-// 常用工具的参数提示，让 --list 输出自带用法
-const TOOL_HINTS = {
-    searchNode: { query: '必填。检索关键词' },
-    readNode: { names: '必填。实体名，重复传多个', time: '是否带时间戳' },
-    createEntity: { entities: '必填。JSON 数组字符串' },
-    addObservation: { observations: '必填。JSON 数组字符串' },
-    createRelation: { relations: '必填。JSON 数组字符串' },
-    updateNode: { entityName: '必填。实体名', name: '新名称', definition: '新定义' },
-    updateObservation: { observationId: '必填。数字', newContent: '必填。新内容' },
-    deleteEntity: { entityNames: '必填。JSON 数组字符串' },
-    deleteRelation: { relations: '必填。JSON 数组字符串' },
-    listNode: { tree: '是否按类型树返回' },
-    getConsole: { logs: '显示最近多少条 git 提交', easterEgg: '彩蛋' },
-    howWork: {},
-    listGraph: { time: '是否带时间戳' }
-};
 
 // ---------------------------------------------------------------- 主流程
 
@@ -282,18 +283,25 @@ function usage() {
         '',
         '用法:',
         '  node scripts/memfs.js <工具名> [--参数 值 ...] [--raw]',
+        '  node scripts/memfs.js <工具名> --json <file|@file|->',
         '  node scripts/memfs.js --list',
+        '  node scripts/memfs.js --help-tool <工具名>',
         '  node scripts/memfs.js --help',
-        '  node scripts/memfs.js --config <path> <工具名> ...',
         '',
         '示例:',
         '  node scripts/memfs.js searchNode --query "IOE 理论"',
         '  node scripts/memfs.js readNode --names "IOE理论" --names "劳动所得理论"',
         '  node scripts/memfs.js searchNode --query "IOE" | jq -r ".entities[].name"',
+        '  node scripts/memfs.js addObservation --json payload.json',
+        '  echo $PAYLOAD | node scripts/memfs.js addObservation --json -',
         '',
         '参数说明:',
-        '  --raw   输出完整 MCP 响应（默认只输出工具结果）',
+        '  --json <spec>  整个参数对象从文件/@文件/stdin 读，命令行上不出现引号',
+        '  --raw          输出完整 MCP 响应（默认只输出工具结果）',
+        '  --list         列出工具与服务端 schema 里的参数',
+        '  --help-tool    打印某个工具的 inputSchema 原文',
         '',
+        '参数类型由服务端 tools/list schema 推断：数组、数字、布尔都会自动转换。',
         '启动参数来自 settings/memfs_args.jsonc；首次使用请读 reference/INIT.md。'
     ];
     console.log(lines.join('\n'));
@@ -365,15 +373,39 @@ async function main() {
     }
 
     try {
+        // 工具清单与 schema 一次取回，供 --list / --help <tool> / 参数类型推断共用
+        const tools = await client.listTools();
+        const byName = new Map(tools.map((t) => [t.name, t]));
+
         if (argvRest.includes('--list')) {
-            const tools = await client.listTools();
             const view = tools.map((t) => ({
                 name: t.name,
-                title: t.title,
                 description: t.description,
-                hints: TOOL_HINTS[t.name] || null
+                params: Object.entries((t.inputSchema && t.inputSchema.properties) || {})
+                    .map(([k, v]) => ({
+                        name: k,
+                        type: schemaType(v),
+                        required: ((t.inputSchema && t.inputSchema.required) || []).includes(k),
+                        description: v.description || null
+                    }))
             }));
             console.log(JSON.stringify(view, null, 2));
+            return;
+        }
+
+        // --help <tool>：直接打服务端的 schema，不靠本地抄写
+        const helpIdx = argvRest.indexOf('--help-tool');
+        if (helpIdx !== -1 && argvRest[helpIdx + 1]) {
+            const t = byName.get(argvRest[helpIdx + 1]);
+            if (!t) {
+                console.error('没有这个工具: ' + argvRest[helpIdx + 1]);
+                process.exit(2);
+            }
+            console.log(JSON.stringify({
+                name: t.name,
+                description: t.description,
+                inputSchema: t.inputSchema
+            }, null, 2));
             return;
         }
 
@@ -388,7 +420,23 @@ async function main() {
         }
 
         const rest = argvRest.slice(nameIndex + 1).filter((a) => a !== '--raw');
-        const toolArgs = parseToolArgs(rest);
+
+        // --json <file|@file|-> 提供整个参数对象；其余 --key value 覆盖它。
+        // 这样结构化参数不必出现在命令行上，转义问题从根上消失。
+        const jsonIdx = rest.indexOf('--json');
+        let toolArgs = {};
+        if (jsonIdx !== -1) {
+            const spec = rest[jsonIdx + 1];
+            if (!spec || spec.startsWith('--')) {
+                console.error('--json 需要一个文件路径、@路径 或 -（stdin）');
+                process.exit(2);
+            }
+            toolArgs = await readJsonArg(spec);
+            rest.splice(jsonIdx, 2);
+        }
+
+        const schema = (byName.get(actualName) || {}).inputSchema || {};
+        toolArgs = { ...toolArgs, ...parseToolArgs(rest, schema.properties || {}) };
 
         const result = await client.callTool(actualName, toolArgs);
 

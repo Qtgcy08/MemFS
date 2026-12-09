@@ -34,3 +34,6 @@ graph.dot
 opencode.json.old
 .release-notes-*.md
 .npm-cache/
+
+# CLI 本地配置（样例仍随包发布）
+settings/memfs_args.jsonc

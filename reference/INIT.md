@@ -69,6 +69,34 @@ node scripts/memfs.js --list        # 列出所有可用工具及其参数
 node scripts/memfs.js --help
 ```
 
+## 结构化参数怎么传
+
+数组、对象这类参数**不要在命令行上拼引号**——那是转义错误的唯一来源。用 `--json`：
+
+```bash
+# 从文件
+node scripts/memfs.js createEntity --json payload.json
+
+# 从 stdin（适合管道后处理）
+cat payload.json | node scripts/memfs.js addObservation --json -
+```
+
+`payload.json` 就是工具参数的完整 JSON 对象，与服务端 schema 一一对应：
+
+```json
+{ "entities": [{ "name": "X", "entityType": "/分类/", "definition": "…" }] }
+```
+
+标量参数仍可用 `--key value`，类型按服务端 `tools/list` 的 schema 自动转换：
+`--limit 5` 转数字、`--time` 转布尔、`--names A --names B` 转数组。
+
+要看某个工具收什么参数，直接问服务端：
+
+```bash
+node scripts/memfs.js --list                      # 全部工具的入参
+node scripts/memfs.js --help-tool addObservation  # 单个工具的 inputSchema 原文
+```
+
 参数到工具参数的映射规则：
 
 | 命令行 | 工具参数 |

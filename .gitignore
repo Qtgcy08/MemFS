@@ -19,3 +19,6 @@ graph.png
 graph.svg
 graph.pdf
 MemFS/
+
+# CLI 本地配置（每台机器不同，样例见 settings/memfs_args.jsonc.sample）
+settings/memfs_args.jsonc
