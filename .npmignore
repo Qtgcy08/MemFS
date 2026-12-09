@@ -1,0 +1,34 @@
+# npm package contents
+# npm does NOT read .gitignore when this file exists, so the rules below
+# must repeat .gitignore and add the artifacts that must never be published.
+
+node_modules/
+memory/memory.jsonl
+.sisyphus/
+.spec-workflow/
+private_test_usages/
+.opencode/
+nul
+test_cache/
+temp/
+# Test temp files
+.test_*.jsonl
+.test_mcp_*/
+.memfs/
+# Skills
+skills/*.zip
+# Generated graph exports
+graph.png
+graph.svg
+graph.pdf
+MemFS/
+
+# Local artifacts (must never reach the public npm registry)
+export_coversation/
+MemFS Knowledge Export.docx
+email_draft_with_BoundaryAttest.md
+memfs_export.md
+graph.dot
+opencode.json.old
+.release-notes-*.md
+.npm-cache/
