@@ -1,6 +1,7 @@
 node_modules/
-memory/memory.jsonl
-core/memory/memory.jsonl
+# Archived local data — real memory dirs and personal notes moved out of the project
+core/docs/archive/memory_*/
+core/docs/archive/email_draft_with_BoundaryAttest.md
 core/private_test_usages/
 core/test_cache/
 temp/
