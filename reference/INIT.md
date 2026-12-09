@@ -16,6 +16,10 @@
 2. 用这些参数拉起 `core/index.js`，走 MCP stdio；
 3. 调用你指定的工具，把结果以 JSON 打到 stdout。
 
+> 下面所有命令都以 **skill 根目录（`SKILL.md` 所在目录）为工作目录**。
+> 如果你的 cwd 不在这里，先 `cd` 过去，或者把 `scripts/cli.js` 换成它的绝对路径——
+> cli.js 自己是靠相对路径找 `settings/` 和 `core/` 的，读不到配置就会直接拒绝启动。
+
 日志全部走 stderr，所以 stdout 干净到可以直接进管道：
 
 ```bash
