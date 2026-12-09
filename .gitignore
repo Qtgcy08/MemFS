@@ -1,10 +1,11 @@
 node_modules/
 memory/memory.jsonl
 core/memory/memory.jsonl
-private_test_usages/
 core/private_test_usages/
 core/test_cache/
 temp/
+# Archived conversation exports (175 MB of opencode-era session dumps)
+core/docs/archive/export_coversation/
 # Test temp files
 .test_*.jsonl
 .test_mcp_*/
