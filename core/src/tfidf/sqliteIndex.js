@@ -114,6 +114,9 @@ export class SqliteIndex {
     _prepare() {
         const db = this.db;
         this.stmt.getMeta = db.prepare('SELECT value FROM meta WHERE key = ?');
+        this.stmt.aggregates = db.prepare(
+            'SELECT COUNT(*) AS refs, (SELECT COALESCE(SUM(len), 0) FROM docs) AS totalLen FROM doc_entities'
+        );
         this.stmt.setMeta = db.prepare(
             'INSERT INTO meta (key, value) VALUES (?, ?) ' +
             'ON CONFLICT(key) DO UPDATE SET value = excluded.value'
@@ -315,6 +318,7 @@ export class SqliteIndex {
         this.stmt.setMeta.run('schemaVersion', INDEX_SCHEMA_VERSION);
         this.stmt.setMeta.run('builtAt', new Date().toISOString());
         this.db.exec('COMMIT');
+        this._refreshAggregates();
         this._pendingDf = null;
         this._pending = null;
         this._seenDocs = null;
@@ -428,6 +432,7 @@ export class SqliteIndex {
                 this.stmt.insertBold.run(docIdNum, this._tokenId(token));
             }
             this.db.exec('COMMIT');
+        this._refreshAggregates();
         } catch (error) {
             this.db.exec('ROLLBACK');
             throw error;
@@ -461,6 +466,7 @@ export class SqliteIndex {
                 this.stmt.deleteDoc.run(doc.id);
             }
             this.db.exec('COMMIT');
+        this._refreshAggregates();
         } catch (error) {
             this.db.exec('ROLLBACK');
             throw error;
@@ -486,6 +492,21 @@ export class SqliteIndex {
             avgDocLength: avg,
             entityCount: this.stmt.entityCount.get().n || 0
         };
+    }
+
+    /**
+     * Recompute the aggregates straight from the tables. Two row counts, so it
+     * is cheap enough to run after every incremental edit, and unlike a running
+     * counter it cannot drift.
+     */
+    _refreshAggregates() {
+        const row = this.stmt.aggregates.get();
+        const refs = Number(row.refs) || 0;
+        const totalLen = Number(row.totalLen) || 0;
+        this._stats.totalDocs = refs;
+        this._stats.avgDocLength = refs > 0 ? totalLen / refs : 1;
+        this.stmt.setMeta.run('totalDocs', String(refs));
+        this.stmt.setMeta.run('avgDocLength', String(this._stats.avgDocLength));
     }
 
     getStats() {

@@ -332,8 +332,9 @@ export class NaturalTfIdfSearcher {
         const rows = this.sql.lookup(queryTokens);
         const tokenList = Array.from(queryTokens);
         const hasPenalties = tokenPenalties && tokenPenalties.length > 0;
-        const avgdl = this.avgDocLength;
-        const N = this.totalDocs;
+        const sqlStats = this.sql.getStats();
+        const avgdl = sqlStats.avgDocLength;
+        const N = sqlStats.totalDocs;
 
         // Group by document first: a document's tokens are summed before the
         // "did this field match at all" test, exactly as the heap path does.
