@@ -10,7 +10,8 @@ temp/
 .test_mcp_*/
 core/.test_*/
 .memfs/
-# Generated graph exports
+# Generated exports (memory dumps, graph images)
+core/exports/
 graph.png
 graph.svg
 graph.pdf
