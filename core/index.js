@@ -2222,7 +2222,7 @@ server.registerTool("listGraph", {
 // Register search_nodes tool
 server.registerTool("searchNode", {
     title: "Search Node",
-    description: "Search entities using BM25 with field weighting. Results arrive already sorted by relevance; there is no per-result score field, so position is the only signal. Each hit carries its related entities and observations. Use legacyGrep=true for traditional keyword matching.",
+    description: "Search entities using BM25 with field weighting. Results arrive already sorted by relevance; the internal score is stripped before it reaches you, so position is the only signal. As in readNode, the entity records carry only observationIds — the text lives in the response's top-level observations array. Use legacyGrep=true for traditional keyword matching.",
     inputSchema: {
         query: z.string().describe("The search query to match against entity names, types, definitions, and observation content"),
         time: z.boolean().optional().default(false).describe("Include observation timestamps (createdAt)"),
