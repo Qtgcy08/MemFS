@@ -59,7 +59,10 @@ if (-not (Test-Path -LiteralPath $SkillRoot)) {
 # overwrite what the skill has accumulated.
 $excludeDirs = @(
     'node_modules', '.git', 'test_cache', 'temp', 'export_coversation',
-    '.memfs', 'private_test_usages', 'memory_20260227', '.uv-cache', '.memory', 'memory'
+    '.memfs', 'private_test_usages', 'memory_20260227', '.uv-cache', '.memory', 'memory',
+    # 工作区里的沙盒实例也是代码副本；它自己带着 memory 和 .git，
+    # 一起复制过去会让 skill 的体积翻倍且毫无用处。
+    'test-instance'
 )
 $excludeFiles = @('*.docx', '*.log', '*.sqlite', '*.sqlite-wal', '*.sqlite-shm')
 
@@ -113,7 +116,11 @@ if (-not $SkipLink) {
 # node_modules is a junction and memory is the skill's own data, so counting
 # either turns a ~1 MB code drop into a 75 MB number.
 $files = @(Get-ChildItem -LiteralPath $Target -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notlike '*\node_modules\*' -and $_.FullName -notlike '*\memory\*' })
+    Where-Object {
+        $_.FullName -notlike '*\node_modules\*' -and
+        $_.FullName -notlike '*\memory\*' -and
+        $_.FullName -notlike '*\test-instance\*'
+    })
 $bytes = ($files | Measure-Object -Property Length -Sum).Sum
 
 $commit = (& git -C $Source rev-parse --short HEAD 2>$null)
