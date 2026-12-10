@@ -287,15 +287,16 @@ async function readJsonArg(spec) {
 
 // ---------------------------------------------------------------- 主流程
 
-function usage() {
+function usageSimple() {
     const lines = [
         'cli.js — 从命令行操作 MemFS',
         '',
         '用法:',
         '  node scripts/cli.js <工具名> [--参数 值 ...] [--raw]',
         '  node scripts/cli.js <工具名> --json <file|@file|->',
-        '  node scripts/cli.js --list [工具名]        (--list-json 给原始 JSON)',
-        '  node scripts/cli.js --help',
+        '  node scripts/cli.js --help              用法 + 全部工具',
+        '  node scripts/cli.js --help-simple       只给用法（不启动服务端）',
+        '  node scripts/cli.js --list [工具名]     (--list-json 给原始 JSON)',
         '',
         '示例:',
         '  node scripts/cli.js searchNode --query "IOE 理论"',
@@ -341,8 +342,10 @@ async function main() {
 
     const config = await loadConfig(configPath);
 
-    if (argvRest.length === 0 || argvRest.includes('--help') || argvRest.includes('-h')) {
-        usage();
+    // --help 需要工具清单，得等服务端起来，所以它不在这里早退（见下面的 --help 分支）。
+    // --help-simple 是纯本地文本，不碰服务端，配置缺失时也能看。
+    if (argvRest.length === 0 || argvRest.includes('--help-simple') || argvRest.includes('-h')) {
+        usageSimple();
         return;
     }
 
@@ -394,6 +397,17 @@ async function main() {
         // 工具清单与 schema 一次取回，供 --list / --help <tool> / 参数类型推断共用
         const tools = await client.listTools();
         const byName = new Map(tools.map((t) => [t.name, t]));
+
+        // --help：用法和完整工具清单一次给全。第一次用的人既不知道参数怎么摆，
+        // 也不知道有哪些工具——分成两条命令只会让他先撞一次「没有这个工具」。
+        if (argvRest.includes('--help')) {
+            usageSimple();
+            console.log('');
+            console.log('可用工具（语法细节以此为准；语义与用法见 SKILL.md）:');
+            console.log('');
+            console.log(tools.filter((t) => t.name !== 'howWork').map(renderTool).join('\n\n'));
+            return;
+        }
 
         // --list [工具]：全部或单个工具的用法。--list-json 给同一份内容的原始 JSON。
         // howWork 由 CLI 本地读 SKILL.md 提供，不走 MCP，故不列出。
