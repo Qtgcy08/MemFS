@@ -27,3 +27,4 @@ core/tests/.test_*/
 
 # Local index database (rebuilt from memory.jsonl on demand)
 .memfs-index.sqlite*
+test-instance/
