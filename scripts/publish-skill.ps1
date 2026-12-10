@@ -53,9 +53,13 @@ if (-not (Test-Path -LiteralPath $SkillRoot)) {
 
 # Excluded by name at any depth. node_modules is here because it is linked,
 # not copied, in the step further down.
+# 'memory' is excluded because the published copy owns its data: robocopy /E
+# never deletes, so the directory survives a publish untouched, and leaving it
+# out of the copy means a workspace that happens to have a memory/ cannot
+# overwrite what the skill has accumulated.
 $excludeDirs = @(
     'node_modules', '.git', 'test_cache', 'temp', 'export_coversation',
-    '.memfs', 'private_test_usages', 'memory_20260227', '.uv-cache', '.memory'
+    '.memfs', 'private_test_usages', 'memory_20260227', '.uv-cache', '.memory', 'memory'
 )
 $excludeFiles = @('*.docx', '*.log', '*.sqlite', '*.sqlite-wal', '*.sqlite-shm')
 
@@ -105,8 +109,11 @@ if (-not $SkipLink) {
     }
 }
 
+# Report the size of what was published, not what the target happens to hold:
+# node_modules is a junction and memory is the skill's own data, so counting
+# either turns a ~1 MB code drop into a 75 MB number.
 $files = @(Get-ChildItem -LiteralPath $Target -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notlike '*\node_modules\*' })
+    Where-Object { $_.FullName -notlike '*\node_modules\*' -and $_.FullName -notlike '*\memory\*' })
 $bytes = ($files | Measure-Object -Property Length -Sum).Sum
 
 $commit = (& git -C $Source rev-parse --short HEAD 2>$null)
