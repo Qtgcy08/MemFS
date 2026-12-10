@@ -16,7 +16,9 @@
  * 首次使用请先读 reference/INIT.md。
  */
 
-import { spawn } from 'child_process';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { server, createManagers, __setTestGlobals } from '../core/index.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -92,8 +94,10 @@ async function loadConfig(configPath = CONFIG_PATH) {
 // ---------------------------------------------------------------- MCP 客户端
 
 /**
- * 直接 spawn 服务端并走 JSON-RPC over stdio。
- * 不依赖 SDK 客户端，方便在管道里用。
+ * 进程内直连服务端：不 spawn 子进程，用 InMemoryTransport 把 CLI 和 McpServer 接起来。
+ *
+ * 沙箱禁止 CLI 再创建进程（spawn EPERM），但对已开放的目录允许文件读写，
+ * 所以 transport 从 stdio 管道换成内存管道——协议和调用方式都不变。
  */
 class MemfsClient {
     constructor(entry, args, env, cwd) {
@@ -101,88 +105,45 @@ class MemfsClient {
         this.args = args;
         this.env = env;
         this.cwd = cwd;
-        this.pending = new Map();
-        this.nextId = 1;
-        this.buffer = '';
+        this.sdk = null;
         this.stderrText = '';
     }
 
     async start() {
-        this.proc = spawn(process.execPath, [this.entry, ...this.args], {
-            cwd: this.cwd,
-            stdio: ['pipe', 'pipe', 'pipe'],
-            env: { ...process.env, ...this.env }
-        });
+        // 启动参数原本由服务端自己从 argv 解析，现在由 CLI 解析后写进 env
+        const memIdx = this.args.indexOf('--memory-dir');
+        if (memIdx !== -1 && this.args[memIdx + 1]) {
+            process.env.MEMORY_DIR = this.args[memIdx + 1];
+        }
+        if (this.args.includes('--git-autocommit')) {
+            process.env.GITAUTOCOMMIT = 'true';
+        }
+        Object.assign(process.env, this.env);
 
-        this.proc.stdout.on('data', (chunk) => {
-            this.buffer += chunk.toString();
-            const lines = this.buffer.split('\n');
-            this.buffer = lines.pop();
-            for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith('{')) continue;
-                let msg;
-                try { msg = JSON.parse(trimmed); } catch { continue; }
-                if (msg.id && this.pending.has(msg.id)) {
-                    const { resolve, reject } = this.pending.get(msg.id);
-                    this.pending.delete(msg.id);
-                    if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-                    else resolve(msg.result);
-                }
-            }
-        });
+        const { knowledgeGraphManager, searchIntegrator } = await createManagers();
+        __setTestGlobals(knowledgeGraphManager, searchIntegrator);
 
-        this.proc.stderr.on('data', (chunk) => {
-            this.stderrText += chunk.toString();
-        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        await server.connect(serverTransport);
 
-        this.proc.on('error', (err) => {
-            for (const { reject } of this.pending.values()) reject(err);
-            this.pending.clear();
-        });
-
-        // 服务端启动是异步的：等它回 initialize 响应
-        await this.request('initialize', {
-            protocolVersion: '2024-11-05',
-            capabilities: {},
-            clientInfo: { name: 'memfs-cli', version: '1.0.0' }
-        });
-        this.notify('notifications/initialized', {});
+        this.sdk = new Client({ name: 'memfs-cli', version: '1.0.0' });
+        await this.sdk.connect(clientTransport);
         return this;
     }
 
-    request(method, params) {
-        const id = this.nextId++;
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                this.pending.delete(id);
-                reject(new Error('请求超时：' + method));
-            }, 30000);
-            this.pending.set(id, {
-                resolve: (r) => { clearTimeout(timer); resolve(r); },
-                reject: (e) => { clearTimeout(timer); reject(e); }
-            });
-            this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-        });
-    }
-
-    notify(method, params) {
-        this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
-    }
-
     async callTool(name, args) {
-        return this.request('tools/call', { name, arguments: args });
+        return this.sdk.callTool({ name, arguments: args });
     }
 
     async listTools() {
-        const result = await this.request('tools/list', {});
+        const result = await this.sdk.listTools();
         return result.tools || [];
     }
 
     async stop() {
-        if (this.proc) {
-            this.proc.kill();
-            await new Promise((r) => setTimeout(r, 150));
+        if (this.sdk) {
+            await this.sdk.close();
+            this.sdk = null;
         }
     }
 }
