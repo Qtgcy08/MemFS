@@ -1,11 +1,12 @@
 {
+  "_comment": "Paths are relative to this repository root; run your MCP client from there, or substitute absolute paths. memory/ is created on first write.",
   "mcpServers": {
     "memfsForDev": {
       "command": "node",
       "args": [
-        "/home/qty/ai/projects/MemFS/core/index.js",
+        "./core/index.js",
         "--memory-dir",
-        "/home/qty/ai/projects/MemFS/memory",
+        "./memory",
         "--duplicates"
       ]
     }
