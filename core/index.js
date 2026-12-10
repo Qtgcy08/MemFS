@@ -2222,7 +2222,7 @@ server.registerTool("listGraph", {
 // Register search_nodes tool
 server.registerTool("searchNode", {
     title: "Search Node",
-    description: "Search entities using BM25 with field weighting and relevance scoring. Returns sorted results with related entities and observations. Use legacyGrep=true for traditional keyword matching.",
+    description: "Search entities using BM25 with field weighting. Results arrive already sorted by relevance; there is no per-result score field, so position is the only signal. Each hit carries its related entities and observations. Use legacyGrep=true for traditional keyword matching.",
     inputSchema: {
         query: z.string().describe("The search query to match against entity names, types, definitions, and observation content"),
         time: z.boolean().optional().default(false).describe("Include observation timestamps (createdAt)"),
@@ -2263,7 +2263,7 @@ server.registerTool("searchNode", {
 // Register open_nodes tool
 server.registerTool("readNode", {
     title: "Read Node",
-    description: "Get detailed entity information including observations and relations. Includes inline target entity details. Set time=true to include timestamps.",
+    description: "Get one entity: name, type, definition, its observationIds, and its relations (target entities are inlined). Observation TEXT is not inlined — pass those ids to readObservation for content. Set time=true to include timestamps.",
     inputSchema: {
         names: z.array(z.string()).describe("An array of entity names to retrieve"),
         time: z.boolean().optional().default(false).describe("Include observation timestamps (createdAt)")

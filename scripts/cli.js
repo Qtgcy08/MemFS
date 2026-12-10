@@ -213,11 +213,20 @@ function renderTool(t) {
 
 function coerce(value, prop) {
     switch (schemaType(prop)) {
-        case 'array':
+        case 'array': {
+            let items;
             if (value[0] === '[') {
-                try { return JSON.parse(value); } catch { /* 当成单元素 */ }
+                try { items = JSON.parse(value); } catch { /* 当成单元素 */ items = [value]; }
+            } else {
+                items = [value];
             }
-            return [value];
+            // 元素也必须按 items 的 schema 转。否则 number[] 会留下 ["4295"]，
+            // 服务端 zod 判 "expected number, received string" 直接拒——而重复
+            // flag（--ids 1 --ids 2）恰恰是最自然的写法，它必须能用。
+            const itemProp = prop && prop.items;
+            if (!itemProp) return items;
+            return items.map((v) => v && typeof v === 'object' ? v : coerce(String(v), itemProp));
+        }
         case 'object':
             try { return JSON.parse(value); } catch { return value; }
         case 'number': {
