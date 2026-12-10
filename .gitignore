@@ -24,3 +24,6 @@ settings/memfs_args.jsonc
 test_cache/
 core/tests/temp/
 core/tests/.test_*/
+
+# Local index database (rebuilt from memory.jsonl on demand)
+.memfs-index.sqlite*
