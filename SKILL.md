@@ -16,6 +16,14 @@ license: Apache-2.0
 ---
 **如果你使用 CLI 访问 MemFS，那么入口是'./scripts/cli.js --help'**
 
+**它吐的是 JSON。要做统计、过滤、排序，先用 `jq` 把结构拆成行，再接管道**：
+
+```bash
+jq -r 'select(.type=="entity") | .entityType' ./memory/memory.jsonl | sort | uniq -c | sort -rn
+```
+
+直接把 JSON 喂给 `grep` / `awk` 会算错：它们假设一行是一条记录，而 JSON 一条可以跨行，字段值里也可能藏着 `"entityType":"…"` 这样的文字——两者都会让计数偏高，且错得很像对的。
+
 ## 零、这份规范的核心原则
 
 **一、动手前必须先读完本文。** 任何一次 MemFS 操作（搜索、读取、写入、建关系）之前，先读这份 SKILL.md。
