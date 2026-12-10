@@ -211,6 +211,33 @@ function renderTool(t) {
     return lines.join('\n');
 }
 
+/**
+ * 把校验错误摊成一行一条。
+ *
+ * MCP 的 zod 错误是 "...: [ {...}, {...} ]" 这样一段多行 JSON，而它常常被人
+ * （或管道）从中间截断——剩下的半截数组加一句 "Invalid input"，信息量掉到零，
+ * 却还带着"我说了点什么"的假象。真正有用的是三样：哪个字段、期望什么、拿到什么。
+ */
+function formatError(err) {
+    const msg = err && err.message ? String(err.message) : String(err);
+    const at = msg.indexOf(': [');
+    if (at === -1) return msg;
+
+    let issues;
+    try { issues = JSON.parse(msg.slice(at + 2)); } catch { return msg; }
+    if (!Array.isArray(issues) || issues.length === 0) return msg;
+
+    const lines = issues.map((it) => {
+        const where = (Array.isArray(it.path) && it.path.length) ? it.path.join('.') : '(root)';
+        let detail = where + ': ' + (it.message || it.code || 'invalid');
+        // message 里已经写了 "expected X, received Y" 就不再补，重复即噪音。
+        const stated = /expected .*received/i.test(it.message || '');
+        if (it.expected !== undefined && !stated) detail += ' (expected ' + it.expected + ')';
+        return '  ' + detail;
+    });
+    return msg.slice(0, at) + '\n' + lines.join('\n');
+}
+
 function coerce(value, prop) {
     switch (schemaType(prop)) {
         case 'array': {
@@ -486,7 +513,9 @@ async function main() {
                 try {
                     data = JSON.parse(text);
                 } catch {
-                    console.log(text);
+                    // 不是 JSON：要么是纯文本结果，要么是 isError 的校验错误。
+                    // 后者常是一段多行数组，从中间截断就只剩半截——挑出有用的几行。
+                    console.log(result && result.isError ? formatError({ message: text }) : text);
                 }
             } else {
                 data = result;
@@ -501,7 +530,7 @@ async function main() {
             }
         }
     } catch (err) {
-        console.error('调用失败: ' + err.message);
+        console.error('调用失败: ' + formatError(err));
         process.exit(1);
     } finally {
         await client.stop();
