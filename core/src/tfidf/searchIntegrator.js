@@ -249,11 +249,16 @@ export class SearchIntegrator {
      * Get index size in bytes
      */
     getIndexSize() {
-        if (!this.isIndexed) return 0;
+        // The footprint of the database is a fact about a file on disk, not about
+        // whether this build won the generation race. A build that ran while a
+        // write landed leaves isIndexed false by design, and gating on it here
+        // reported 0 B for a 61 MB file -- the one number this log line exists to
+        // carry. The heap path has no file behind it, so the guard belongs there.
         if (this.sqlite) {
             if (this._sqliteSize === null) this._sqliteSize = this._statSize(this.sqlite.dbPath);
             if (this._sqliteSize !== null) return this._sqliteSize;
         }
+        if (!this.isIndexed) return 0;
         const stats = this.hybridService.tfidfSearcher.getStats();
         return stats.indexSizeBytes || 0;
     }
