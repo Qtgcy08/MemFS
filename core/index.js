@@ -2263,7 +2263,7 @@ server.registerTool("searchNode", {
 // Register open_nodes tool
 server.registerTool("readNode", {
     title: "Read Node",
-    description: "Get one entity: name, type, definition, its observationIds, and its relations (target entities are inlined). Observation TEXT is not inlined — pass those ids to readObservation for content. Set time=true to include timestamps.",
+    description: "Get entities with relations (target entity details inlined) and the full observation text — which sits at the TOP LEVEL of the response, not inside each entity. Each entity carries only observationIds; join it against response.observations yourself. Set time=true to include timestamps.",
     inputSchema: {
         names: z.array(z.string()).describe("An array of entity names to retrieve"),
         time: z.boolean().optional().default(false).describe("Include observation timestamps (createdAt)")
